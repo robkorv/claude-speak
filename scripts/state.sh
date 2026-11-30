@@ -101,3 +101,12 @@ trim_ws() {
     s="${s#"${s%%[![:space:]]*}"}"
     printf '%s' "${s%"${s##*[![:space:]]}"}"
 }
+
+# The speak_progress option: also read the lines Claude writes while it works
+# (watch-turn.sh). On unless set to false.
+progress_on() {
+    case "$(trim_ws "${CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS:-}" | tr '[:upper:]' '[:lower:]')" in
+        false | 0 | off | no) return 1 ;;
+    esac
+    return 0
+}

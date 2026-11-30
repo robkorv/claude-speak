@@ -20,6 +20,12 @@
       "title": "Dutch voice",
       "description": "Piper voice for Dutch lines: a voice name in ~/.local/share/piper-voices (like nl_NL-pim-medium) or the full path to an .onnx file.",
       "default": "nl_NL-pim-medium"
+    },
+    "speak_progress": {
+      "type": "boolean",
+      "title": "Speak lines while Claude works",
+      "description": "Also read the first line of the text Claude writes before a tool call (like \"Writing the spec files now.\"), as soon as it shows up. Off reads only the reply's first line and its \"Next:\" line.",
+      "default": true
     }
   }
 }

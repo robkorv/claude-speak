@@ -75,16 +75,30 @@ case "${1:-stop}" in
                 | jq -r '[.hook_event_name // "-", .session_id // ""] | @tsv' 2>/dev/null)
             session=$(safe_id "$session")
             prompt=$(printf '%s' "$input" | jq -r '.prompt // empty' 2>/dev/null)
+            transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
             [ -n "$session" ] || exit 0
-            # Not the user talking: leave the speech running, so the reply queues.
-            [ "$event" = UserPromptSubmit ] && ! is_user_prompt "$prompt" && exit 0
-            stop_session
-            # Session over: drop its leftover skip flag. Its on/off setting stays
+            # Not the user talking: leave the speech running, so the reply
+            # queues. Otherwise stop it (this takes the lock, kept from here on).
+            if [ "$event" = UserPromptSubmit ] && ! is_user_prompt "$prompt"; then
+                lock_piddir
+            else
+                stop_session
+            fi
+            stop_watch "$session"
+            # Session over: drop its leftover files. Its on/off setting stays
             # for `claude --resume`; check-deps.sh prunes old ones.
-            [ "$event" = SessionEnd ] && rm -f "$piddir/$session".{skip,pos,last}
+            [ "$event" = SessionEnd ] && rm -f "$piddir/$session".{skip,pos,last,block}
             # A /speak command: don't read its own reply out loud.
             if printf '%s' "$prompt" | grep -qE '^[[:space:]]*/(speak-reply:)?speak([[:space:]]|$)'; then
                 mkdir -p "$piddir" && touch "$piddir/$session.skip"
+            elif [ "$event" = UserPromptSubmit ] && [ -f "$transcript" ]; then
+                # A new turn: read the transcript from here on, and follow it
+                # while Claude works (watch-turn.sh).
+                wc -l < "$transcript" > "$piddir/$session.pos"
+                rm -f "$piddir/$session.block"
+                : > "$piddir/$session.watch"
+                setsid bash "$(dirname "$0")/watch-turn.sh" "$session" "$transcript" \
+                    </dev/null >/dev/null 2>&1 9>&- &
             fi
         else
             stop_all; echo "spoken replies: stopped"

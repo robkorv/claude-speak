@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Stop hook: speak the first non-empty line of Claude's last reply, and its
 # last "Next:" line, with Piper.
-# PreToolUse hook: speak the first line of the text Claude wrote just before
-# the tool call ("Writing the spec files now."), while Claude works on.
+# Watch mode (run by watch-turn.sh while Claude works): speak the first line
+# of each text Claude wrote since the last run ("Writing the spec files now."),
+# right when it shows up.
 # Reads the hook JSON on stdin; never blocks or fails the turn.
 
 # Absolute path: /usr/bin/piper on Ubuntu is the libratbag mouse tool, not Piper TTS.
@@ -34,28 +35,33 @@ session=$(safe_id "$session")
 transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
 event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
 pre=0
-if [ "$event" = PreToolUse ]; then
+if [ "$event" = Watch ]; then
     pre=1
-    # A subagent's tool call: its text is not part of this conversation.
-    [ -n "$(printf '%s' "$input" | jq -r '.agent_id // empty' 2>/dev/null)" ] && exit 0
     msg=""
+elif [ -n "$session" ]; then
+    # The turn is over: end its watcher. A run it already started finishes
+    # first (it holds the lock taken below).
+    stop_watch "$session"
 fi
 
-# One hook at a time from here (see state.sh): parallel tool calls each run
-# the PreToolUse hook, and must not read the same text twice.
+# One run at a time from here (see state.sh), so no text is read twice.
 lock_piddir
 
 # Text Claude wrote earlier in this turn, before a tool call ("Writing the spec
 # files now."), is not in last_assistant_message. Take the first line of each
 # such text block from the transcript: everything after the line the previous
 # hook of this session got to (<session>.pos), or, the first time, after the
-# last prompt the user typed. The PreToolUse hook normally speaks these already,
-# so Stop finds only what it missed. Skip the final message itself, and the
+# last prompt the user typed. The watcher normally speaks these already, so
+# Stop finds only what it missed. Skip the final message itself, and the
 # previous turn's final message in case it reached the transcript after its
 # Stop ran.
 earlier=""
 posfile="$piddir/${session:-unknown}.pos"
 lastfile="$piddir/${session:-unknown}.last"
+# The last text the watcher spoke, so Stop doesn't read the reply's first line
+# a second time.
+blockfile="$piddir/${session:-unknown}.block"
+spoken=""
 if [ -n "$session" ] && [ -f "$transcript" ]; then
     mkdir -p "$piddir"
     total=$(wc -l < "$transcript")
@@ -78,8 +84,20 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
             | .message.content[]? | select(.type == "text") | .text
             | select(trim != ($msg | trim) and trim != ($prev | trim))
             | [splits("\n") | select(test("\\S"))][0] // empty' 2>/dev/null)
+    if [ "$pre" = 1 ]; then
+        block=$(tail -n +"$((pos + 1))" "$transcript" | head -n "$((total - pos))" \
+            | jq -rs --arg prev "$prev" '
+                def trim: gsub("^\\s+|\\s+$"; "");
+                [.[] | select(.type == "assistant" and .isSidechain != true)
+                 | .message.content[]? | select(.type == "text") | .text
+                 | select(trim != "" and trim != ($prev | trim))] | last // empty' 2>/dev/null)
+        [ -n "$block" ] && printf '%s' "$block" > "$blockfile"
+    else
+        printf '%s' "$msg" > "$lastfile"
+        spoken=$(cat "$blockfile" 2>/dev/null)
+        rm -f "$blockfile"
+    fi
     echo "$total" > "$posfile"
-    [ "$pre" = 0 ] && printf '%s' "$msg" > "$lastfile"
 fi
 
 # The prompt was a /speak command (flagged by the UserPromptSubmit hook): stay quiet.
@@ -99,13 +117,15 @@ first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
 next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
 
 line="$first"
+# The watcher already read the reply's first line.
+[ -n "$msg" ] && [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] && line=""
 # Earlier lines of this turn go first, in the order Claude wrote them.
 if [ -n "$earlier" ]; then
     earlier=$(printf '%s\n' "$earlier" | while IFS= read -r l; do
         printf '%s\n' "$l" | clean
     done)
+    [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
-    [ -n "$first" ] && line=$(printf '%s\n%s' "$earlier" "$first")
 fi
 if [ -n "$next" ] && [ "$next" != "$first" ]; then
     line=$(printf '%s\n%s' "$line" "$next")

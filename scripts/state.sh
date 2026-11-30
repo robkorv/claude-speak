@@ -81,3 +81,23 @@ stop_reply() {
     is_reply "$1" "$pid" && kill -- -"$pid" 2>/dev/null
     rm -f "$1"
 }
+
+# The turn watcher of a session (watch-turn.sh) keeps its pid in
+# <session>.watch. Removing the file tells it to stop; the kill ends it now.
+# A speak-reply.sh it already started runs to its end.
+stop_watch() {
+    local f="$piddir/$1.watch" pid
+    [ -f "$f" ] || return 0
+    pid=$(cat "$f" 2>/dev/null)
+    rm -f "$f"
+    [ -n "$pid" ] && grep -qzF watch-turn.sh "/proc/$pid/cmdline" 2>/dev/null \
+        && kill "$pid" 2>/dev/null
+    return 0
+}
+
+# Strip leading and trailing whitespace.
+trim_ws() {
+    local s=$1
+    s="${s#"${s%%[![:space:]]*}"}"
+    printf '%s' "${s%"${s##*[![:space:]]}"}"
+}

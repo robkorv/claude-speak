@@ -2,7 +2,7 @@
 
 A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin). It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
 
-- Text Claude writes earlier in a turn, before a tool call (like "Writing the spec files now."), is read too: its first line, right when the tool call starts, while Claude works on. Lines of one turn are read one after another, never over each other.
+- Text Claude writes while it works, before a tool call (like "Writing the spec files now."), is read too: its first line, as soon as it shows up. A small watcher follows the session's transcript from your prompt until the reply is done. Lines of one turn are read one after another, never over each other, so a line can wait for the one before it.
 - URLs are skipped; a markdown link keeps its link text.
 - Each spoken line is read in Dutch or English: the hook counts common Dutch and English words in that line and uses the Dutch voice only when Dutch words win. When a line has as many of each (say, "Klaar."), it uses the language of the whole reply (code blocks skipped). So an English line before a quoted Dutch text is still read in English.
 - Sending your next prompt, or ending the session (`/exit`, `/clear`, Ctrl+D), stops the speech of that session. Replies that come without a prompt, like the results of background agents, are read one after another instead of cutting each other off. A new reply in any session cuts off speech from the other sessions, so two voices never overlap.

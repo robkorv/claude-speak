@@ -37,7 +37,7 @@ event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
 pre=0
 if [ "$event" = Watch ]; then
     # Turned off since the watcher started.
-    progress_on || exit 0
+    progress_on "$session" || exit 0
     pre=1
     msg=""
 elif [ -n "$session" ]; then
@@ -101,8 +101,8 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
     fi
     echo "$total" > "$posfile"
 fi
-# The speak_progress option is off: only the reply itself.
-progress_on || earlier=""
+# Lines while Claude works are off (see progress_state in state.sh): only the reply itself.
+[ "$pre" = 1 ] || progress_on "$session" || earlier=""
 
 # The prompt was a /speak command (flagged by the UserPromptSubmit hook): stay quiet.
 skipfile="$piddir/${session:-unknown}.skip"

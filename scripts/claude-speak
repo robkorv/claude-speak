@@ -5,6 +5,9 @@
 #                             set by the /speak-reply:speak command)
 #   claude-speak global off | global on
 #                             mute or unmute all sessions (survives restarts)
+#   claude-speak progress off | progress on
+#                             stop or start reading the lines Claude writes
+#                             while it works, in this session (needs SPEAK_SESSION)
 #   claude-speak status       show this session's and the global setting
 #   claude-speak stop --hook  stop only this session's speech (reads the hook JSON
 #                             on stdin; used by the UserPromptSubmit and SessionEnd
@@ -46,9 +49,23 @@ need_session() {
     exit 2
 }
 
+# Save a session setting: $1 is on or off, $2 as in session_state (state.sh).
 set_session() {
     need_session
-    mkdir -p "$sessiondir" && echo "$1" > "$sessiondir/$session"
+    mkdir -p "$sessiondir" && echo "$1" > "$sessiondir/$session${2:-}"
+}
+
+# Why a setting has its value, from the source effective_state or
+# progress_state prints.
+reason() {
+    case "$1" in
+        session) echo "set in this session" ;;
+        env)     echo "CLAUDE_SPEAK_OFF is set" ;;
+        global)  echo "follows global" ;;
+        muted)   echo "spoken replies are off" ;;
+        option)  echo "plugin option" ;;
+        default) echo "default" ;;
+    esac
 }
 
 status() {
@@ -57,13 +74,11 @@ status() {
         echo "spoken replies, global: $g"
         return
     fi
+    local state source
     read -r state source <<< "$(effective_state "$session")"
-    case "$source" in
-        session) why="set in this session" ;;
-        env)     why="CLAUDE_SPEAK_OFF is set" ;;
-        global)  why="follows global" ;;
-    esac
-    echo "spoken replies, this session: $state ($why); global: $g"
+    echo "spoken replies, this session: $state ($(reason "$source")); global: $g"
+    read -r state source <<< "$(progress_state "$session")"
+    echo "lines while Claude works, this session: $state ($(reason "$source"))"
 }
 
 case "${1:-stop}" in
@@ -76,6 +91,8 @@ case "${1:-stop}" in
             session=$(safe_id "$session")
             prompt=$(printf '%s' "$input" | jq -r '.prompt // empty' 2>/dev/null)
             transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
+            # For `/speak-reply:speak status`, whose bash doesn't get the option.
+            save_progress_option
             [ -n "$session" ] || exit 0
             # Not the user talking: leave the speech running, so the reply
             # queues. Otherwise stop it (this takes the lock, kept from here on).
@@ -91,7 +108,7 @@ case "${1:-stop}" in
             # A /speak command: don't read its own reply out loud.
             if printf '%s' "$prompt" | grep -qE '^[[:space:]]*/(speak-reply:)?speak([[:space:]]|$)'; then
                 mkdir -p "$piddir" && touch "$piddir/$session.skip"
-            elif [ "$event" = UserPromptSubmit ] && [ -f "$transcript" ] && progress_on; then
+            elif [ "$event" = UserPromptSubmit ] && [ -f "$transcript" ] && progress_on "$session"; then
                 # A new turn: read the transcript from here on, and follow it
                 # while Claude works (watch-turn.sh).
                 wc -l < "$transcript" > "$piddir/$session.pos"
@@ -113,7 +130,13 @@ case "${1:-stop}" in
             on)  rm -f "$muteflag"; status ;;
             *)   echo "usage: claude-speak global on|off" >&2; exit 2 ;;
         esac ;;
+    progress)
+        case "$2" in
+            on | off)
+                set_session "$2" .progress; status ;;
+            *) echo "usage: claude-speak progress on|off" >&2; exit 2 ;;
+        esac ;;
     status) status ;;
-    *)  echo "usage: claude-speak [stop|on|off|global on|global off|status]" >&2; exit 2 ;;
+    *)  echo "usage: claude-speak [stop|on|off|global on|global off|progress on|progress off|status]" >&2; exit 2 ;;
 esac
 exit 0

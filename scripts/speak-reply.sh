@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Stop hook: speak the first non-empty line of Claude's last reply, and its
 # last "Next:" line, with Piper.
+# PreToolUse hook: speak the first line of the text Claude wrote just before
+# the tool call ("Writing the spec files now."), while Claude works on.
 # Reads the hook JSON on stdin; never blocks or fails the turn.
 
 # Absolute path: /usr/bin/piper on Ubuntu is the libratbag mouse tool, not Piper TTS.
@@ -30,13 +32,27 @@ read -r stop_active session < <(printf '%s' "$input" \
     | jq -r '[.stop_hook_active // false, .session_id // ""] | @tsv' 2>/dev/null)
 session=$(safe_id "$session")
 transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
+event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
+pre=0
+if [ "$event" = PreToolUse ]; then
+    pre=1
+    # A subagent's tool call: its text is not part of this conversation.
+    [ -n "$(printf '%s' "$input" | jq -r '.agent_id // empty' 2>/dev/null)" ] && exit 0
+    msg=""
+fi
+
+# One hook at a time from here (see state.sh): parallel tool calls each run
+# the PreToolUse hook, and must not read the same text twice.
+lock_piddir
 
 # Text Claude wrote earlier in this turn, before a tool call ("Writing the spec
 # files now."), is not in last_assistant_message. Take the first line of each
 # such text block from the transcript: everything after the line the previous
-# Stop of this session got to (<session>.pos), or, the first time, after the
-# last prompt the user typed. Skip the final message itself, and the previous
-# turn's final message in case it reached the transcript after its Stop ran.
+# hook of this session got to (<session>.pos), or, the first time, after the
+# last prompt the user typed. The PreToolUse hook normally speaks these already,
+# so Stop finds only what it missed. Skip the final message itself, and the
+# previous turn's final message in case it reached the transcript after its
+# Stop ran.
 earlier=""
 posfile="$piddir/${session:-unknown}.pos"
 lastfile="$piddir/${session:-unknown}.last"
@@ -63,13 +79,14 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
             | select(trim != ($msg | trim) and trim != ($prev | trim))
             | [splits("\n") | select(test("\\S"))][0] // empty' 2>/dev/null)
     echo "$total" > "$posfile"
-    printf '%s' "$msg" > "$lastfile"
+    [ "$pre" = 0 ] && printf '%s' "$msg" > "$lastfile"
 fi
 
 # The prompt was a /speak command (flagged by the UserPromptSubmit hook): stay quiet.
 skipfile="$piddir/${session:-unknown}.skip"
 if [ -e "$skipfile" ]; then
-    rm -f "$skipfile"
+    # Only the Stop at the end of the turn clears the flag.
+    [ "$pre" = 0 ] && rm -f "$skipfile"
     exit 0
 fi
 
@@ -87,7 +104,8 @@ if [ -n "$earlier" ]; then
     earlier=$(printf '%s\n' "$earlier" | while IFS= read -r l; do
         printf '%s\n' "$l" | clean
     done)
-    line=$(printf '%s\n%s' "$earlier" "$first")
+    line="$earlier"
+    [ -n "$first" ] && line=$(printf '%s\n%s' "$earlier" "$first")
 fi
 if [ -n "$next" ] && [ "$next" != "$first" ]; then
     line=$(printf '%s\n%s' "$line" "$next")
@@ -137,14 +155,14 @@ id="${session:-unknown}"
 
 # One pid file per reply, named <session>.<time>.pid, so `claude-speak stop
 # --hook` (UserPromptSubmit and SessionEnd) only stops its own session's speech.
-# The lock (see state.sh) makes picking the reply to wait for, writing this
-# reply's pid file and marker, a finished reply's cleanup and `claude-speak
-# stop` happen one at a time, so no one reads a half-written pid file or misses
-# a new one.
-lock_piddir
+# The lock (taken above, see state.sh) makes picking the reply to wait for,
+# writing this reply's pid file and marker, a finished reply's cleanup and
+# `claude-speak stop` happen one at a time, so no one reads a half-written pid
+# file or misses a new one.
 
-# This session's own speech is not cut off: a new reply that comes without a
-# prompt (a background agent's result) waits for it, in order. A new prompt
+# This session's own speech is not cut off: the next line of the same turn, or
+# a new reply that comes without a prompt (a background agent's result), waits
+# for it, in order. A new prompt
 # already stopped it (UserPromptSubmit hook), so a normal reply starts at once.
 # Cut it off anyway when Claude goes on because a Stop hook blocked (this reply
 # replaces the one before it), or when there is no session id to tell sessions

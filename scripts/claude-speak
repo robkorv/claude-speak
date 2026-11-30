@@ -81,7 +81,7 @@ case "${1:-stop}" in
             stop_session
             # Session over: drop its leftover skip flag. Its on/off setting stays
             # for `claude --resume`; check-deps.sh prunes old ones.
-            [ "$event" = SessionEnd ] && rm -f "$piddir/$session.skip"
+            [ "$event" = SessionEnd ] && rm -f "$piddir/$session".{skip,pos,last}
             # A /speak command: don't read its own reply out loud.
             if printf '%s' "$prompt" | grep -qE '^[[:space:]]*/(speak-reply:)?speak([[:space:]]|$)'; then
                 mkdir -p "$piddir" && touch "$piddir/$session.skip"

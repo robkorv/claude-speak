@@ -29,6 +29,42 @@ msg=$(printf '%s' "$input" | jq -r '.last_assistant_message // empty' 2>/dev/nul
 read -r stop_active session < <(printf '%s' "$input" \
     | jq -r '[.stop_hook_active // false, .session_id // ""] | @tsv' 2>/dev/null)
 session=$(safe_id "$session")
+transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
+
+# Text Claude wrote earlier in this turn, before a tool call ("Writing the spec
+# files now."), is not in last_assistant_message. Take the first line of each
+# such text block from the transcript: everything after the line the previous
+# Stop of this session got to (<session>.pos), or, the first time, after the
+# last prompt the user typed. Skip the final message itself, and the previous
+# turn's final message in case it reached the transcript after its Stop ran.
+earlier=""
+posfile="$piddir/${session:-unknown}.pos"
+lastfile="$piddir/${session:-unknown}.last"
+if [ -n "$session" ] && [ -f "$transcript" ]; then
+    mkdir -p "$piddir"
+    total=$(wc -l < "$transcript")
+    pos=$(cat "$posfile" 2>/dev/null)
+    case "$pos" in '' | *[!0-9]*) pos="" ;; esac
+    # A shorter transcript is not the one the position was for.
+    [ -n "$pos" ] && [ "$pos" -gt "$total" ] && pos=""
+    if [ -z "$pos" ]; then
+        pos=$(jq -r 'select(.type == "user" and .isMeta != true and .isSidechain != true
+                and ((.message.content | type) == "string"
+                     or ([.message.content[]?.type] | index("tool_result") | not)))
+            | input_line_number' "$transcript" 2>/dev/null | tail -n1)
+        pos=${pos:-0}
+    fi
+    prev=$(cat "$lastfile" 2>/dev/null)
+    earlier=$(tail -n +"$((pos + 1))" "$transcript" | head -n "$((total - pos))" \
+        | jq -r --arg msg "$msg" --arg prev "$prev" '
+            def trim: gsub("^\\s+|\\s+$"; "");
+            select(.type == "assistant" and .isSidechain != true)
+            | .message.content[]? | select(.type == "text") | .text
+            | select(trim != ($msg | trim) and trim != ($prev | trim))
+            | [splits("\n") | select(test("\\S"))][0] // empty' 2>/dev/null)
+    echo "$total" > "$posfile"
+    printf '%s' "$msg" > "$lastfile"
+fi
 
 # The prompt was a /speak command (flagged by the UserPromptSubmit hook): stay quiet.
 skipfile="$piddir/${session:-unknown}.skip"
@@ -46,8 +82,15 @@ first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
 next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
 
 line="$first"
+# Earlier lines of this turn go first, in the order Claude wrote them.
+if [ -n "$earlier" ]; then
+    earlier=$(printf '%s\n' "$earlier" | while IFS= read -r l; do
+        printf '%s\n' "$l" | clean
+    done)
+    line=$(printf '%s\n%s' "$earlier" "$first")
+fi
 if [ -n "$next" ] && [ "$next" != "$first" ]; then
-    line=$(printf '%s\n%s' "$first" "$next")
+    line=$(printf '%s\n%s' "$line" "$next")
 fi
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0

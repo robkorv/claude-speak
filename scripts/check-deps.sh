@@ -7,6 +7,7 @@ piper="$HOME/.local/bin/piper"
 # shellcheck source=state.sh
 . "$(dirname "$0")/state.sh"
 [ -d "$sessiondir" ] && find "$sessiondir" -type f -mtime +30 -delete 2>/dev/null
+save_progress_option
 
 missing=()
 [ -x "$piper" ] || missing+=("Piper (~/.local/bin/piper)")

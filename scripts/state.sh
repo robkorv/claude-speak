@@ -18,9 +18,13 @@ safe_id() { printf '%s' "$1" | tr -cd 'A-Za-z0-9-'; }
 global_state() { [ -e "$muteflag" ] && echo off || echo on; }
 
 # Prints "on" or "off" when the session has its own setting, nothing otherwise.
+# $2 picks the setting: empty for spoken replies, .progress for lines while
+# Claude works. A damaged file counts as no setting.
 session_state() {
-    local id; id=$(safe_id "$1")
-    [ -n "$id" ] && [ -f "$sessiondir/$id" ] && head -n1 "$sessiondir/$id"
+    local id f v; id=$(safe_id "$1"); f="$sessiondir/$id${2:-}"
+    [ -n "$id" ] && [ -f "$f" ] || return 0
+    v=$(head -n1 "$f")
+    case "$v" in on | off) echo "$v" ;; esac
 }
 
 # Prints "on" or "off", plus why, as "<state> <source>".
@@ -102,11 +106,43 @@ trim_ws() {
     printf '%s' "${s%"${s##*[![:space:]]}"}"
 }
 
-# The speak_progress option: also read the lines Claude writes while it works
-# (watch-turn.sh). On unless set to false.
-progress_on() {
-    case "$(trim_ws "${CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS:-}" | tr '[:upper:]' '[:lower:]')" in
-        false | 0 | off | no) return 1 ;;
-    esac
-    return 0
+# The speak_progress plugin option. Hooks get it as CLAUDE_PLUGIN_OPTION_*, the
+# /speak command's bash does not, so each hook saves it (save_progress_option)
+# and the command reads that copy.
+progress_option() {
+    if [ -n "${CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS+x}" ]; then
+        printf '%s' "$CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS"
+    else
+        head -n1 "$datadir/speak_progress" 2>/dev/null
+    fi
 }
+
+# Run from hooks: keep the saved copy in step with the option (none when unset).
+save_progress_option() {
+    if [ -n "${CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS+x}" ]; then
+        mkdir -p "$datadir" && printf '%s\n' "$CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS" > "$datadir/speak_progress"
+    else
+        rm -f "$datadir/speak_progress"
+    fi
+}
+
+# Whether to also read the lines Claude writes while it works (watch-turn.sh),
+# for session $1. Prints "<on|off> <source>"; first match wins:
+#   1. off when spoken replies are off (effective_state)
+#   2. the session setting, made with `/speak-reply:speak progress on|off`
+#   3. the speak_progress plugin option
+#   4. on
+progress_state() {
+    local v
+    [[ $(effective_state "$1") == off\ * ]] && { echo "off muted"; return; }
+    v=$(session_state "$1" .progress)
+    [ -n "$v" ] && { echo "$v session"; return; }
+    v=$(trim_ws "$(progress_option)" | tr '[:upper:]' '[:lower:]')
+    case "$v" in
+        false | 0 | off | no) echo "off option" ;;
+        '') echo "on default" ;;
+        *) echo "on option" ;;
+    esac
+}
+
+progress_on() { [[ $(progress_state "$1") == on\ * ]]; }

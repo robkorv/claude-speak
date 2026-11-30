@@ -1,6 +1,6 @@
 # claude-speak
 
-A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin). It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
+A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin), and the first line of what Claude writes while it works. It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
 
 - Text Claude writes while it works, before a tool call (like "Writing the spec files now."), is read too: its first line, as soon as it shows up. A small watcher follows the session's transcript from your prompt until the reply is done. Lines of one turn are read one after another, never over each other, so a line can wait for the one before it. Turn this off with the `speak_progress` option (see [Lines while Claude works](#lines-while-claude-works)).
 - URLs are skipped; a markdown link keeps its link text.

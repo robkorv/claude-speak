@@ -1,7 +1,7 @@
 {
   "name": "speak-reply",
-  "version": "0.5.0",
-  "description": "Read the first line and the \"Next:\" line of each Claude reply out loud with Piper (offline neural voice), in Dutch or English.",
+  "version": "1.0.0",
+  "description": "Read Claude's replies out loud with Piper (offline neural voice), in Dutch or English: each reply's first line and \"Next:\" line, and the lines Claude writes while it works.",
   "author": {
     "name": "Robbert Korving",
     "url": "https://github.com/robkorv"
@@ -20,6 +20,12 @@
       "title": "Dutch voice",
       "description": "Piper voice for Dutch lines: a voice name in ~/.local/share/piper-voices (like nl_NL-pim-medium) or the full path to an .onnx file.",
       "default": "nl_NL-pim-medium"
+    },
+    "speak_progress": {
+      "type": "boolean",
+      "title": "Speak lines while Claude works",
+      "description": "Also read the first line of the text Claude writes before a tool call (like \"Writing the spec files now.\"), as soon as it shows up. Off reads only the reply's first line and its \"Next:\" line.",
+      "default": true
     }
   }
 }

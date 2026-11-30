@@ -1,7 +1,8 @@
 # claude-speak
 
-A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin). It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
+A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin), and the first line of what Claude writes while it works. It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
 
+- Text Claude writes while it works, before a tool call (like "Writing the spec files now."), is read too: its first line, as soon as it shows up. A small watcher follows the session's transcript from your prompt until the reply is done. Lines of one turn are read one after another, never over each other, so a line can wait for the one before it. Turn this off with the `speak_progress` option (see [Lines while Claude works](#lines-while-claude-works)).
 - URLs are skipped; a markdown link keeps its link text.
 - Each spoken line is read in Dutch or English: the hook counts common Dutch and English words in that line and uses the Dutch voice only when Dutch words win. When a line has as many of each (say, "Klaar."), it uses the language of the whole reply (code blocks skipped). So an English line before a quoted Dutch text is still read in English.
 - Sending your next prompt, or ending the session (`/exit`, `/clear`, Ctrl+D), stops the speech of that session. Replies that come without a prompt, like the results of background agents, are read one after another instead of cutting each other off. A new reply in any session cuts off speech from the other sessions, so two voices never overlap.
@@ -43,7 +44,7 @@ The plugin calls Piper as `~/.local/bin/piper` on purpose: `/usr/bin/piper` on U
 
 ## Choose the voices
 
-The plugin has two options: `voice_en` (default `en_US-lessac-medium`) and `voice_nl` (default `nl_NL-pim-medium`). Each takes a voice name in `~/.local/share/piper-voices`, or the full path to an `.onnx` file. Listen to the voices at <https://rhasspy.github.io/piper-samples/>.
+Two options pick the voices: `voice_en` (default `en_US-lessac-medium`) and `voice_nl` (default `nl_NL-pim-medium`). Each takes a voice name in `~/.local/share/piper-voices`, or the full path to an `.onnx` file. Listen to the voices at <https://rhasspy.github.io/piper-samples/>.
 
 1. Download the voice, for example the larger English one (109 MB):
 
@@ -58,6 +59,18 @@ The plugin has two options: `voice_en` (default `en_US-lessac-medium`) and `voic
    ```
 
 3. Restart `claude`. When a chosen voice file is missing, a warning shows at session start.
+
+## Lines while Claude works
+
+The `speak_progress` option (default on) reads the lines Claude writes while it works. Turn it off to hear only the reply's first line and its `Next:` line:
+
+1. Set it, inside Claude Code with `/plugin configure speak-reply@speak-reply`, or from a terminal:
+
+   ```bash
+   echo '{"speak_progress": "false"}' | claude plugin configure speak-reply@speak-reply --values-stdin
+   ```
+
+2. Restart `claude`, or run `/reload-plugins`.
 
 ## Control it
 

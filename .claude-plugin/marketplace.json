@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "speak-reply",
-      "description": "Read the first line and the \"Next:\" line of each reply out loud with Piper.",
+      "description": "Read the first line and the \"Next:\" line of each reply out loud with Piper, plus the lines Claude writes while it works.",
       "source": "./",
       "category": "productivity"
     }

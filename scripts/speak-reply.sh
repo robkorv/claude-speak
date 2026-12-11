@@ -222,6 +222,12 @@ pidfile="$piddir/$id.${EPOCHREALTIME//[!0-9]/}.pid"
 # Exists before the child starts, so the child doesn't take it for a stop.
 : > "$pidfile"
 
+# Speech volume (see volume_get in state.sh): a factor for Piper, and for
+# spd-say a change from its default (-100 to 0, 100% is the default).
+volume=$(volume_get)
+piper_volume=$((volume / 100)).$(printf '%02d' $((volume % 100)))
+spd_volume=$((volume - 100))
+
 # Fall back to spd-say (an empty $piper) when Piper or a voice is missing.
 # spd-say has no process to kill, so a marker tells `claude-speak stop --hook`
 # to cancel it. spd-say reads one line at a time (-w): a new spd-say line cuts
@@ -254,8 +260,8 @@ pw_latency() {
 # ($! is the group: setsid does not fork, as a background job leads no group.)
 export -f is_reply pw_latency
 setsid bash -c '
-    pidfile=$1 prevfile=$2 piper=$3
-    shift 3
+    pidfile=$1 prevfile=$2 piper=$3 piper_volume=$4 spd_volume=$5
+    shift 5
     # In the child, with a 1 s limit, so a stuck PipeWire never holds up the hook.
     [ -n "$piper" ] && latency=$(pw_latency)
     # Wait for the reply before this one to finish (or be stopped).
@@ -265,10 +271,10 @@ setsid bash -c '
     fi
     while [ $# -ge 4 ] && [ -e "$pidfile" ]; do
         if [ -z "$piper" ]; then
-            spd-say -w -l "$3" -- "$4" 2>/dev/null
+            spd-say -w -i "$spd_volume" -l "$3" -- "$4" 2>/dev/null
         else
             printf "%s\n" "$4" \
-                | "$piper" -m "$1" --output-raw 2>/dev/null \
+                | "$piper" -m "$1" --output-raw --volume "$piper_volume" 2>/dev/null \
                 | PIPEWIRE_LATENCY=$latency aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4
@@ -281,7 +287,7 @@ setsid bash -c '
         rm -f "$pidfile"
         compgen -G "$base.*.pid" >/dev/null || rm -f "$base.spd"
     } 9>"${pidfile%/*}/.lock"
-' _ "$pidfile" "$prevfile" "$piper" "${segments[@]}" \
+' _ "$pidfile" "$prevfile" "$piper" "$piper_volume" "$spd_volume" "${segments[@]}" \
     </dev/null >/dev/null 2>&1 9>&- &
 echo $! > "$pidfile"
 

@@ -74,6 +74,10 @@ The `speak_progress` option (default on) reads the lines Claude writes while it 
 
 For one session only, use `/speak-reply:speak progress off` or `progress on` (see [Control it](#control-it)). That setting wins over the option.
 
+## Volume
+
+Speech plays at the volume of your audio output, like everything else. When you turn your output up for a quiet video, lower the speech with `/speak-reply:speak volume 40` (0 to 100). It applies from the next line read, in every session, until you set it back with `/speak-reply:speak volume 100`.
+
 ## Control it
 
 Inside Claude Code:
@@ -87,7 +91,8 @@ Inside Claude Code:
 | `/speak-reply:speak global on` | unmute all sessions |
 | `/speak-reply:speak progress off` | stop reading the lines Claude writes while it works, in **this session** |
 | `/speak-reply:speak progress on` | read them again in **this session**, even when the `speak_progress` option is off |
-| `/speak-reply:speak status` | show this session's and the global setting, and whether lines while Claude works are read |
+| `/speak-reply:speak volume 40` | read at 40% volume, in **all sessions** (0 to 100, default 100); survives restarts. Without a number it shows the volume |
+| `/speak-reply:speak status` | show this session's and the global setting, whether lines while Claude works are read, and the volume |
 
 The reply to a `/speak-reply:speak` command is never read out loud.
 
@@ -101,7 +106,7 @@ So "global off, but on in this one session" works, and so does the reverse.
 
 Session settings are kept in the plugin's data folder (`~/.claude/plugins/data/speak-reply-speak-reply/sessions/`), so they survive a reboot and `claude --resume`. Settings older than 30 days are deleted at session start.
 
-From a terminal, the same control script is in the plugin cache. It has no session there, so only `stop`, `status`, `global on` and `global off` work. An alias for `~/.zshrc` or `~/.bashrc`:
+From a terminal, the same control script is in the plugin cache. It has no session there, so only `stop`, `status`, `volume`, `global on` and `global off` work. An alias for `~/.zshrc` or `~/.bashrc`:
 
 ```bash
 alias claude-speak='bash "$(ls -d ~/.claude/plugins/cache/speak-reply/speak-reply/*/ | sort -V | tail -n1)scripts/claude-speak"'

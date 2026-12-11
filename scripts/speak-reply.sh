@@ -231,6 +231,18 @@ if [ "$use_piper" = 0 ]; then
     touch "$piddir/$id.spd"
 fi
 
+# PipeWire's default buffer as a latency for aplay, e.g. 1024/48000. A stream
+# that asks for more or less makes PipeWire resize the output buffer when it
+# starts and stops, which cuts other audio (music) for a moment. Read from
+# PipeWire, as both numbers differ between systems.
+pw_setting() {
+    pw-metadata -n settings 0 "$1" 2>/dev/null \
+        | sed -n "s/.*key:'$1' value:'\([0-9]*\)'.*/\1/p"
+}
+quantum=$(pw_setting clock.quantum)
+clock_rate=$(pw_setting clock.rate)
+export SPEAK_PW_LATENCY="${quantum:-1024}/${clock_rate:-48000}"
+
 # Run detached in its own process group so the turn ends right away.
 # The pid file is written here, not by the child, so a stop that comes right
 # after the reply finds it; a missing pid file tells the child to stop. A stop
@@ -249,12 +261,9 @@ setsid bash -c '
         if [ -z "$piper" ]; then
             spd-say -w -l "$3" -- "$4" 2>/dev/null
         else
-            # Ask PipeWire for a 1024-sample buffer (its default): a larger
-            # one makes it resize the output buffer when the stream starts
-            # and stops, which cuts other audio (music) for a moment.
             printf "%s\n" "$4" \
                 | "$piper" -m "$1" --output-raw 2>/dev/null \
-                | PIPEWIRE_LATENCY=1024/48000 aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
+                | PIPEWIRE_LATENCY=$SPEAK_PW_LATENCY aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4
     done

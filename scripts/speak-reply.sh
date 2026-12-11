@@ -234,24 +234,33 @@ fi
 # PipeWire's default buffer as a latency for aplay, e.g. 1024/48000. A stream
 # that asks for more or less makes PipeWire resize the output buffer when it
 # starts and stops, which cuts other audio (music) for a moment. Read from
-# PipeWire, as both numbers differ between systems.
-pw_setting() {
-    pw-metadata -n settings 0 "$1" 2>/dev/null \
-        | sed -n "s/.*key:'$1' value:'\([0-9]*\)'.*/\1/p"
+# PipeWire, as both numbers differ between systems. The rate is the lowest one
+# PipeWire may run at: PipeWire turns the latency into samples at the rate it
+# runs at now and rounds down to a power of two, so at a higher rate this still
+# comes to the default buffer, where the default rate would come to half of it.
+# Called in the detached child, with a time limit, so a stuck PipeWire never
+# holds up the hook.
+pw_latency() {
+    local s quantum rate r
+    s=$(timeout 1 pw-metadata -n settings 2>/dev/null)
+    quantum=$(sed -n "s/.*key:'clock.quantum' value:'\([0-9]*\)'.*/\1/p" <<<"$s")
+    rate=$(sed -n "s/.*key:'clock.rate' value:'\([0-9]*\)'.*/\1/p" <<<"$s")
+    for r in $(sed -n "s/.*key:'clock.allowed-rates' value:'\[\([0-9 ,]*\)\]'.*/\1/p" <<<"$s" | tr , ' '); do
+        [ -z "$rate" ] || [ "$r" -lt "$rate" ] && rate=$r
+    done
+    echo "${quantum:-1024}/${rate:-48000}"
 }
-quantum=$(pw_setting clock.quantum)
-clock_rate=$(pw_setting clock.rate)
-export SPEAK_PW_LATENCY="${quantum:-1024}/${clock_rate:-48000}"
 
 # Run detached in its own process group so the turn ends right away.
 # The pid file is written here, not by the child, so a stop that comes right
 # after the reply finds it; a missing pid file tells the child to stop. A stop
 # kills the whole group, so the wait below ends with it.
 # ($! is the group: setsid does not fork, as a background job leads no group.)
-export -f is_reply
+export -f is_reply pw_latency
 setsid bash -c '
     pidfile=$1 prevfile=$2 piper=$3
     shift 3
+    [ -n "$piper" ] && latency=$(pw_latency)
     # Wait for the reply before this one to finish (or be stopped).
     if [ -n "$prevfile" ]; then
         prev=$(cat "$prevfile" 2>/dev/null)
@@ -263,7 +272,7 @@ setsid bash -c '
         else
             printf "%s\n" "$4" \
                 | "$piper" -m "$1" --output-raw 2>/dev/null \
-                | PIPEWIRE_LATENCY=$SPEAK_PW_LATENCY aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
+                | PIPEWIRE_LATENCY=$latency aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4
     done

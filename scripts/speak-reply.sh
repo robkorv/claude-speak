@@ -222,11 +222,16 @@ pidfile="$piddir/$id.${EPOCHREALTIME//[!0-9]/}.pid"
 # Exists before the child starts, so the child doesn't take it for a stop.
 : > "$pidfile"
 
-# Speech volume (see volume_get in state.sh): a factor for Piper, and for
-# spd-say a change from its default (-100 to 0, 100% is the default).
+# Speech volume (see volume_get in state.sh): a factor for Piper, and -100 to
+# 100 for spd-say (speech-dispatcher's DefaultVolume is usually 100). Left
+# empty at 100%, so the flags are not passed: speech-dispatcher keeps its own
+# default, and a Piper without --volume (before 1.3.0) still speaks.
 volume=$(volume_get)
-piper_volume=$((volume / 100)).$(printf '%02d' $((volume % 100)))
-spd_volume=$((volume - 100))
+piper_volume="" spd_volume=""
+if [ "$volume" -lt 100 ]; then
+    piper_volume=0.$(printf '%02d' "$volume")
+    spd_volume=$((volume * 2 - 100))
+fi
 
 # Fall back to spd-say (an empty $piper) when Piper or a voice is missing.
 # spd-say has no process to kill, so a marker tells `claude-speak stop --hook`
@@ -271,10 +276,10 @@ setsid bash -c '
     fi
     while [ $# -ge 4 ] && [ -e "$pidfile" ]; do
         if [ -z "$piper" ]; then
-            spd-say -w -i "$spd_volume" -l "$3" -- "$4" 2>/dev/null
+            spd-say -w ${spd_volume:+-i "$spd_volume"} -l "$3" -- "$4" 2>/dev/null
         else
             printf "%s\n" "$4" \
-                | "$piper" -m "$1" --output-raw --volume "$piper_volume" 2>/dev/null \
+                | "$piper" -m "$1" --output-raw ${piper_volume:+--volume "$piper_volume"} 2>/dev/null \
                 | PIPEWIRE_LATENCY=$latency aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4

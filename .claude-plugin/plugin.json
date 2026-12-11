@@ -1,6 +1,6 @@
 {
   "name": "speak-reply",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Read Claude's replies out loud with Piper (offline neural voice), in Dutch or English: each reply's first line and \"Next:\" line, and the lines Claude writes while it works.",
   "author": {
     "name": "Robbert Korving",

@@ -231,15 +231,33 @@ if [ "$use_piper" = 0 ]; then
     touch "$piddir/$id.spd"
 fi
 
+# PipeWire's default buffer as aplay's latency (e.g. 1024/48000), so starting
+# or stopping speech does not make PipeWire resize its buffer and cut other
+# audio (assuming that audio uses the default buffer too). Uses the lowest
+# allowed rate: PipeWire converts the latency to samples at its current rate
+# and rounds down to a power of two, so this still gives the default buffer
+# when it runs at a higher rate.
+pw_latency() {
+    timeout 1 pw-metadata -n settings 2>/dev/null | awk -F"'" '
+        $2 == "clock.quantum" { q = $4 }
+        $2 == "clock.rate" || $2 == "clock.allowed-rates" {
+            n = split($4, v, /[^0-9]+/)
+            for (i = 1; i <= n; i++) if (v[i] != "" && (r == "" || v[i] + 0 < r + 0)) r = v[i]
+        }
+        END { print (q != "" ? q : 1024) "/" (r != "" ? r : 48000) }'
+}
+
 # Run detached in its own process group so the turn ends right away.
 # The pid file is written here, not by the child, so a stop that comes right
 # after the reply finds it; a missing pid file tells the child to stop. A stop
 # kills the whole group, so the wait below ends with it.
 # ($! is the group: setsid does not fork, as a background job leads no group.)
-export -f is_reply
+export -f is_reply pw_latency
 setsid bash -c '
     pidfile=$1 prevfile=$2 piper=$3
     shift 3
+    # In the child, with a 1 s limit, so a stuck PipeWire never holds up the hook.
+    [ -n "$piper" ] && latency=$(pw_latency)
     # Wait for the reply before this one to finish (or be stopped).
     if [ -n "$prevfile" ]; then
         prev=$(cat "$prevfile" 2>/dev/null)
@@ -251,7 +269,7 @@ setsid bash -c '
         else
             printf "%s\n" "$4" \
                 | "$piper" -m "$1" --output-raw 2>/dev/null \
-                | aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
+                | PIPEWIRE_LATENCY=$latency aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4
     done

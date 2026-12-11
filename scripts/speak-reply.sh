@@ -249,9 +249,12 @@ setsid bash -c '
         if [ -z "$piper" ]; then
             spd-say -w -l "$3" -- "$4" 2>/dev/null
         else
+            # Ask PipeWire for a 1024-sample buffer (its default): a larger
+            # one makes it resize the output buffer when the stream starts
+            # and stops, which cuts other audio (music) for a moment.
             printf "%s\n" "$4" \
                 | "$piper" -m "$1" --output-raw 2>/dev/null \
-                | aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
+                | PIPEWIRE_LATENCY=1024/48000 aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4
     done

@@ -147,13 +147,19 @@ progress_state() {
 
 progress_on() { [[ $(progress_state "$1") == on\ * ]]; }
 
-# Speech volume in percent (0-100) for all sessions, set with
-# `/speak-reply:speak volume <0-100>` and kept in the plugin data folder.
-# 100, the default, plays Piper's output as it is.
+# Speech volume in percent (0-100, default 100) for all sessions, kept in the
+# plugin data folder. volume_get sets $volume (no subshell: it runs on every
+# reply); volume_set takes 0-100, with or without %, and fails on anything else.
 volumefile="$datadir/volume"
 volume_get() {
-    local v; v=$(head -n1 "$volumefile" 2>/dev/null)
-    case "$v" in '' | *[!0-9]*) v=100 ;; esac
-    [ "$v" -gt 100 ] && v=100
-    printf '%d\n' "$((10#$v))"
+    local v
+    { read -r v < "$volumefile"; } 2>/dev/null
+    volume=100
+    [[ $v =~ ^[0-9]+$ ]] && volume=$(( 10#$v > 100 ? 100 : 10#$v ))
+    return 0
+}
+volume_set() {
+    local v=${1%\%}
+    [[ $v =~ ^[0-9]+$ ]] && (( 10#$v <= 100 )) || return 1
+    mkdir -p "$datadir" && echo "$((10#$v))" > "$volumefile"
 }

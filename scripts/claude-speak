@@ -75,15 +75,14 @@ status() {
     local g; g=$(global_state)
     if [ -z "$session" ]; then
         echo "spoken replies, global: $g"
-        echo "volume: $(volume_get)%"
-        return
+    else
+        local state source
+        read -r state source <<< "$(effective_state "$session")"
+        echo "spoken replies, this session: $state ($(reason "$source")); global: $g"
+        read -r state source <<< "$(progress_state "$session")"
+        echo "lines while Claude works, this session: $state ($(reason "$source"))"
     fi
-    local state source
-    read -r state source <<< "$(effective_state "$session")"
-    echo "spoken replies, this session: $state ($(reason "$source")); global: $g"
-    read -r state source <<< "$(progress_state "$session")"
-    echo "lines while Claude works, this session: $state ($(reason "$source"))"
-    echo "volume: $(volume_get)%"
+    volume_get; echo "volume: $volume%"
 }
 
 case "${1:-stop}" in
@@ -142,12 +141,10 @@ case "${1:-stop}" in
             *) echo "usage: claude-speak progress on|off" >&2; exit 2 ;;
         esac ;;
     volume)
-        v=${2%\%}
-        if [ -z "$v" ]; then
-            echo "volume: $(volume_get)%"
-        elif [[ $v =~ ^[0-9]+$ ]] && [ "$((10#$v))" -le 100 ]; then
-            mkdir -p "$datadir" && echo "$((10#$v))" > "$volumefile"
-            echo "volume: $((10#$v))% (from the next line read)"
+        if [ -z "$2" ]; then
+            volume_get; echo "volume: $volume%"
+        elif volume_set "$2"; then
+            volume_get; echo "volume: $volume% (from the next line read)"
         else
             echo "usage: claude-speak volume <0-100>" >&2; exit 2
         fi ;;

@@ -8,6 +8,9 @@
 #   claude-speak progress off | progress on
 #                             stop or start reading the lines Claude writes
 #                             while it works, in this session (needs SPEAK_SESSION)
+#   claude-speak volume [0-100]
+#                             set the speech volume in percent, for all sessions
+#                             (survives restarts); without a number, show it
 #   claude-speak status       show this session's and the global setting
 #   claude-speak stop --hook  stop only this session's speech (reads the hook JSON
 #                             on stdin; used by the UserPromptSubmit and SessionEnd
@@ -72,13 +75,14 @@ status() {
     local g; g=$(global_state)
     if [ -z "$session" ]; then
         echo "spoken replies, global: $g"
-        return
+    else
+        local state source
+        read -r state source <<< "$(effective_state "$session")"
+        echo "spoken replies, this session: $state ($(reason "$source")); global: $g"
+        read -r state source <<< "$(progress_state "$session")"
+        echo "lines while Claude works, this session: $state ($(reason "$source"))"
     fi
-    local state source
-    read -r state source <<< "$(effective_state "$session")"
-    echo "spoken replies, this session: $state ($(reason "$source")); global: $g"
-    read -r state source <<< "$(progress_state "$session")"
-    echo "lines while Claude works, this session: $state ($(reason "$source"))"
+    volume_get; echo "volume: $volume%"
 }
 
 case "${1:-stop}" in
@@ -136,7 +140,15 @@ case "${1:-stop}" in
                 set_session "$2" .progress; status ;;
             *) echo "usage: claude-speak progress on|off" >&2; exit 2 ;;
         esac ;;
+    volume)
+        if [ -z "$2" ]; then
+            volume_get; echo "volume: $volume%"
+        elif volume_set "$2"; then
+            volume_get; echo "volume: $volume% (from the next line read)"
+        else
+            echo "usage: claude-speak volume <0-100>" >&2; exit 2
+        fi ;;
     status) status ;;
-    *)  echo "usage: claude-speak [stop|on|off|global on|global off|progress on|progress off|status]" >&2; exit 2 ;;
+    *)  echo "usage: claude-speak [stop|on|off|global on|global off|progress on|progress off|volume <0-100>|status]" >&2; exit 2 ;;
 esac
 exit 0

@@ -231,6 +231,20 @@ if [ "$use_piper" = 0 ]; then
     touch "$piddir/$id.spd"
 fi
 
+# Speech volume (see volume_get in state.sh) as flags for the program that
+# speaks: a factor for Piper, -100 to 100 for spd-say (speech-dispatcher's
+# DefaultVolume is usually 100). None at 100%, so speech-dispatcher keeps its
+# own default and a Piper without --volume (before 1.3.0) still speaks.
+volume_get
+volume_args=""
+if [ "$volume" -lt 100 ]; then
+    if [ -n "$piper" ]; then
+        printf -v volume_args -- '--volume 0.%02d' "$volume"
+    else
+        volume_args="-i $((volume * 2 - 100))"
+    fi
+fi
+
 # PipeWire's default buffer as aplay's latency (e.g. 1024/48000), so starting
 # or stopping speech does not make PipeWire resize its buffer and cut other
 # audio (assuming that audio uses the default buffer too). Uses the lowest
@@ -254,8 +268,8 @@ pw_latency() {
 # ($! is the group: setsid does not fork, as a background job leads no group.)
 export -f is_reply pw_latency
 setsid bash -c '
-    pidfile=$1 prevfile=$2 piper=$3
-    shift 3
+    pidfile=$1 prevfile=$2 piper=$3 volume_args=$4
+    shift 4
     # In the child, with a 1 s limit, so a stuck PipeWire never holds up the hook.
     [ -n "$piper" ] && latency=$(pw_latency)
     # Wait for the reply before this one to finish (or be stopped).
@@ -265,10 +279,10 @@ setsid bash -c '
     fi
     while [ $# -ge 4 ] && [ -e "$pidfile" ]; do
         if [ -z "$piper" ]; then
-            spd-say -w -l "$3" -- "$4" 2>/dev/null
+            spd-say -w $volume_args -l "$3" -- "$4" 2>/dev/null
         else
             printf "%s\n" "$4" \
-                | "$piper" -m "$1" --output-raw 2>/dev/null \
+                | "$piper" -m "$1" --output-raw $volume_args 2>/dev/null \
                 | PIPEWIRE_LATENCY=$latency aplay -q -r "$2" -f S16_LE -t raw -c 1 2>/dev/null
         fi
         shift 4
@@ -281,7 +295,7 @@ setsid bash -c '
         rm -f "$pidfile"
         compgen -G "$base.*.pid" >/dev/null || rm -f "$base.spd"
     } 9>"${pidfile%/*}/.lock"
-' _ "$pidfile" "$prevfile" "$piper" "${segments[@]}" \
+' _ "$pidfile" "$prevfile" "$piper" "$volume_args" "${segments[@]}" \
     </dev/null >/dev/null 2>&1 9>&- &
 echo $! > "$pidfile"
 

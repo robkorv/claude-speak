@@ -1,6 +1,6 @@
 # claude-speak
 
-A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin), and the first line of what Claude writes while it works. It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
+A Claude Code plugin (named `speak-reply`) that reads the first line of each Claude reply out loud, plus its last line starting with `Next:` (the next action from the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin), and the first line of what Claude writes while it works. It can also read the last line of every reply (see [The last line](#the-last-line)). It uses [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline neural voice, and falls back to `spd-say` (speech-dispatcher, preinstalled on Ubuntu) when Piper is missing.
 
 - Text Claude writes while it works, before a tool call (like "Writing the spec files now."), is read too: its first line, as soon as it shows up. A small watcher follows the session's transcript from your prompt until the reply is done. Lines of one turn are read one after another, never over each other, so a line can wait for the one before it. Turn this off for one session with `/speak-reply:speak progress off`, or everywhere with the `speak_progress` option (see [Lines while Claude works](#lines-while-claude-works)).
 - URLs are skipped; a markdown link keeps its link text.
@@ -73,6 +73,26 @@ The `speak_progress` option (default on) reads the lines Claude writes while it 
 2. Restart `claude`, or run `/reload-plugins`.
 
 For one session only, use `/speak-reply:speak progress off` or `progress on` (see [Control it](#control-it)). That setting wins over the option.
+
+## The last line
+
+The `speak_last_line` option picks which last line of a reply is read after its first line:
+
+| Value | What it reads | Who it's for |
+|---|---|---|
+| `next` (default) | the last line starting with `Next:` | people using the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin |
+| `always` | the `Next:` line if there is one, else the last line of prose | people who want the end of every reply read out |
+| `off` | nothing: only the first line | people who want less speech |
+
+With `always`, code blocks, table rows and lines of only markup (like `---`) are skipped, and a list item is read without its marker. Nothing extra is read when the last line is the same as the first line. A closing line like "Let me know if you want X" is read too: without the ADHD plugin that is often how a reply ends.
+
+1. Set it, inside Claude Code with `/plugin configure speak-reply@speak-reply`, or from a terminal:
+
+   ```bash
+   echo '{"speak_last_line": "always"}' | claude plugin configure speak-reply@speak-reply --values-stdin
+   ```
+
+2. Restart `claude`, or run `/reload-plugins`.
 
 ## Volume
 

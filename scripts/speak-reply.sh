@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop hook: speak the first non-empty line of Claude's last reply, and its
-# last "Next:" line, with Piper.
+# last "Next:" line (or last line, see speak_last_line), with Piper.
 # Watch mode (run by watch-turn.sh while Claude works): speak the first line
 # of each text Claude wrote since the last run ("Writing the spec files now."),
 # right when it shows up.
@@ -115,10 +115,36 @@ fi
 # Muted for this session, by `CLAUDE_SPEAK_OFF=1`, or globally (see state.sh).
 [ "$(effective_state "$session" | cut -d' ' -f1)" = off ] && exit 0
 
-# The first non-empty line, plus the last "Next:" line (the ADHD plugin's
-# next action) when the reply has one and it is not the first line itself.
+# The last line of prose: not in a code block, not a table row, not a line of
+# only markup (a rule like ---, a lone HTML tag). A list marker is dropped.
+last_prose() {
+    awk '
+    /^[[:space:]]*(```|~~~)/ { code = !code; next }
+    code { next }
+    /^[[:space:]]*\|/ { next }
+    /^[[:space:]]*<[^>]*>[[:space:]]*$/ { next }
+    !/[[:alnum:]]/ { next }
+    { last = $0 }
+    END { print last }' \
+        | sed -E 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//'
+}
+
+# The first non-empty line, plus a last line when it is not the first line
+# itself. Which last line, by the speak_last_line option:
+#   next (default)  the last "Next:" line (the ADHD plugin's next action)
+#   always          the "Next:" line, else the last line of prose
+#   off             none
 first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
-next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
+last_mode=$(trim_ws "${CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE:-}" | tr '[:upper:]' '[:lower:]')
+next=""
+case "$last_mode" in
+    off | false | none | no | 0) ;;
+    *)
+        next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
+        [ -z "$next" ] && [ "$last_mode" = always ] \
+            && next=$(printf '%s\n' "$msg" | last_prose | clean)
+        ;;
+esac
 
 line="$first"
 # The watcher already read the reply's first line.

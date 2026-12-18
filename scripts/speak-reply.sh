@@ -251,6 +251,7 @@ fi
 # allowed rate: PipeWire converts the latency to samples at its current rate
 # and rounds down to a power of two, so this still gives the default buffer
 # when it runs at a higher rate.
+# shellcheck disable=SC2317,SC2329  # called in the child below (export -f)
 pw_latency() {
     timeout 1 pw-metadata -n settings 2>/dev/null | awk -F"'" '
         $2 == "clock.quantum" { q = $4 }
@@ -267,6 +268,7 @@ pw_latency() {
 # kills the whole group, so the wait below ends with it.
 # ($! is the group: setsid does not fork, as a background job leads no group.)
 export -f is_reply pw_latency
+# shellcheck disable=SC2016  # the child's script: it expands its own variables
 setsid bash -c '
     pidfile=$1 prevfile=$2 piper=$3 volume_args=$4
     shift 4

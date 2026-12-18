@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop hook: speak the first non-empty line of Claude's last reply, and its
-# last "Next:" line, with Piper.
+# last "Next:" line (or last line, see speak_last_line), with Piper.
 # Watch mode (run by watch-turn.sh while Claude works): speak the first line
 # of each text Claude wrote since the last run ("Writing the spec files now."),
 # right when it shows up.
@@ -13,10 +13,11 @@ piper="$HOME/.local/bin/piper"
 voice_en=$(voice_path en)
 voice_nl=$(voice_path nl)
 
-# Make one line speakable: drop URLs (a markdown link keeps its text) and
-# markdown symbols, squeeze spaces.
+# Make one line speakable: drop a list marker, URLs (a markdown link keeps its
+# text) and markdown symbols, squeeze spaces.
 clean() {
     sed -E \
+        -e 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//' \
         -e 's/\[([^]]*)\]\([^)]*\)/\1/g' \
         -e 's#<(https?|ftp)://[^>]*>##g' \
         -e 's#(https?|ftp)://[^[:space:])]*##g' \
@@ -115,10 +116,60 @@ fi
 # Muted for this session, by `CLAUDE_SPEAK_OFF=1`, or globally (see state.sh).
 [ "$(effective_state "$session" | cut -d' ' -f1)" = off ] && exit 0
 
-# The first non-empty line, plus the last "Next:" line (the ADHD plugin's
-# next action) when the reply has one and it is not the first line itself.
+# A reply without its fenced code blocks. A block ends only at a fence of the
+# same character (` or ~), at least as long as the one that opened it, with
+# nothing after it, so a ~~~ or ``` line inside a block stays code.
+no_code() {
+    awk '
+    {
+        s = $0
+        sub(/^[[:space:]]*/, "", s)
+        c = substr(s, 1, 1)
+        if ((c == "`" || c == "~") && substr(s, 1, 3) == c c c) {
+            n = 0
+            while (substr(s, n + 1, 1) == c) n++
+            if (!code) { code = 1; fc = c; fn = n; next }
+            if (c == fc && n >= fn && substr(s, n + 1) ~ /^[[:space:]]*$/) { code = 0; next }
+        }
+        if (!code) print
+    }'
+}
+
+# The prose of a reply without its code blocks (no_code): drops tables (with
+# or without leading pipes) and lone HTML tags. Lines of only markup (a rule
+# like ---) are dropped after clean, by their lack of letters.
+prose() {
+    awk '
+    # A table separator row (|---|:--:| or --|--): drop it and the header above it.
+    /\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
+        if (held ~ /\|/) held = ""
+        table = 1
+        next
+    }
+    table && /\|/ { next }
+    { table = 0 }
+    /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ { next }
+    # Held back one line, in case it is a table header.
+    { if (held != "") print held; held = $0 }
+    END { if (held != "") print held }'
+}
+
+# The first non-empty line, plus a last line when it is not the first line
+# itself. Which last line, by the speak_last_line option (see state.sh):
+#   next (default)  the last "Next:" line (the ADHD plugin's next action)
+#   always          the "Next:" line, else the last line of prose
+#   off             none
 first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
-next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
+body=$(printf '%s\n' "$msg" | no_code)
+last_mode=$(last_line_mode)
+last=""
+if [ "$last_mode" != off ]; then
+    # Cleaned before picking: a list marker or **Next:** becomes "Next:", and a
+    # line that is only a URL (or only markup) is passed over.
+    lines=$(printf '%s\n' "$body" | prose | clean | grep '[[:alnum:]]')
+    last=$(printf '%s\n' "$lines" | grep '^Next:' | tail -n1)
+    [ -z "$last" ] && [ "$last_mode" = always ] && last=$(printf '%s\n' "$lines" | tail -n1)
+fi
 
 line="$first"
 # The watcher already read the reply's first line.
@@ -131,18 +182,16 @@ if [ -n "$earlier" ]; then
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
 fi
-if [ -n "$next" ] && [ "$next" != "$first" ]; then
-    line=$(printf '%s\n%s' "$line" "$next")
+if [ -n "$last" ] && [ "$last" != "$first" ]; then
+    line=$(printf '%s\n%s' "$line" "$last")
 fi
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0
 
-# Guess Dutch or English from common words (code blocks skipped): Dutch wins
+# Guess Dutch or English from common words: Dutch wins
 # only when it has more hits than English; a tie prints the fallback ($1).
 guess_lang() {
     awk -v fallback="$1" '
-    /^[[:space:]]*```/ { code = !code; next }
-    code { next }
     {
         n = split(tolower($0), w, /[^a-zà-ÿ]+/)
         for (i = 1; i <= n; i++) {
@@ -156,7 +205,8 @@ guess_lang() {
 # Each spoken line gets its own language, so an English line before a quoted
 # Dutch text is still read in English. A line that ties falls back to the
 # language of the whole reply.
-reply_lang=$(printf '%s\n' "$msg" | guess_lang en)
+# Code blocks are left out of that guess.
+reply_lang=$(printf '%s\n' "$body" | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.
 segments=()

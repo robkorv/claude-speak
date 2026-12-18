@@ -135,10 +135,11 @@ no_code() {
     }'
 }
 
-# Only the prose of a reply: drops code blocks, tables (with or without
-# leading pipes) and lines of only markup (a rule like ---, a lone HTML tag).
+# The prose of a reply without its code blocks (no_code): drops tables (with
+# or without leading pipes) and lone HTML tags. Lines of only markup (a rule
+# like ---) are dropped after clean, by their lack of letters.
 prose() {
-    no_code | awk '
+    awk '
     # A table separator row (|---|:--:| or --|--): drop it and the header above it.
     /\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
         if (held ~ /\|/) held = ""
@@ -147,7 +148,7 @@ prose() {
     }
     table && /\|/ { next }
     { table = 0 }
-    /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ || !/[[:alnum:]]/ { next }
+    /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ { next }
     # Held back one line, in case it is a table header.
     { if (held != "") print held; held = $0 }
     END { if (held != "") print held }'
@@ -159,15 +160,16 @@ prose() {
 #   always          the "Next:" line, else the last line of prose
 #   off             none
 first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
-last_line_mode
+body=$(printf '%s\n' "$msg" | no_code)
+last_mode=$(last_line_mode)
 last=""
-# A Next: line may be a list item (- Next:, 1. Next:); one in code is not read.
-[ "$last_mode" != off ] \
-    && last=$(printf '%s\n' "$msg" | prose \
-        | grep -E '^[[:space:]>*_]*(([-+]|[0-9]+[.)])[[:space:]]+[*_]*)?Next[*_]*:' | tail -n1 | clean)
-# Cleaned before picking, so a line that is only a URL is passed over.
-[ -z "$last" ] && [ "$last_mode" = always ] \
-    && last=$(printf '%s\n' "$msg" | prose | clean | grep '[[:alnum:]]' | tail -n1)
+if [ "$last_mode" != off ]; then
+    # Cleaned before picking: a list marker or **Next:** becomes "Next:", and a
+    # line that is only a URL (or only markup) is passed over.
+    lines=$(printf '%s\n' "$body" | prose | clean | grep '[[:alnum:]]')
+    last=$(printf '%s\n' "$lines" | grep '^Next:' | tail -n1)
+    [ -z "$last" ] && [ "$last_mode" = always ] && last=$(printf '%s\n' "$lines" | tail -n1)
+fi
 
 line="$first"
 # The watcher already read the reply's first line.
@@ -204,7 +206,7 @@ guess_lang() {
 # Dutch text is still read in English. A line that ties falls back to the
 # language of the whole reply.
 # Code blocks are left out of that guess.
-reply_lang=$(printf '%s\n' "$msg" | no_code | guess_lang en)
+reply_lang=$(printf '%s\n' "$body" | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.
 segments=()

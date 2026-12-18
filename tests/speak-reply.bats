@@ -186,3 +186,12 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     run log_of piper
     [ "$output" = "$PIPER_EN | The first line." ]
 }
+
+@test "a list marker is not read" {
+    stop_event s1 $'1. Fixed the bug\n* Next: run the tests' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[0]}" = "$PIPER_EN | Fixed the bug" ]
+    [ "${lines[1]}" = "$PIPER_EN | Next: run the tests" ]
+}

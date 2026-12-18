@@ -13,10 +13,11 @@ piper="$HOME/.local/bin/piper"
 voice_en=$(voice_path en)
 voice_nl=$(voice_path nl)
 
-# Make one line speakable: drop URLs (a markdown link keeps its text) and
-# markdown symbols, squeeze spaces.
+# Make one line speakable: drop a list marker, URLs (a markdown link keeps its
+# text) and markdown symbols, squeeze spaces.
 clean() {
     sed -E \
+        -e 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//' \
         -e 's/\[([^]]*)\]\([^)]*\)/\1/g' \
         -e 's#<(https?|ftp)://[^>]*>##g' \
         -e 's#(https?|ftp)://[^[:space:])]*##g' \
@@ -115,36 +116,27 @@ fi
 # Muted for this session, by `CLAUDE_SPEAK_OFF=1`, or globally (see state.sh).
 [ "$(effective_state "$session" | cut -d' ' -f1)" = off ] && exit 0
 
-# The last line of prose: not in a code block, not a table row, not a line of
-# only markup (a rule like ---, a lone HTML tag). A list marker is dropped.
-last_prose() {
+# Only the prose of a reply: drops code blocks, table rows and lines of only
+# markup (a rule like ---, a lone HTML tag).
+prose() {
     awk '
     /^[[:space:]]*(```|~~~)/ { code = !code; next }
-    code { next }
-    /^[[:space:]]*\|/ { next }
-    /^[[:space:]]*<[^>]*>[[:space:]]*$/ { next }
-    !/[[:alnum:]]/ { next }
-    { last = $0 }
-    END { print last }' \
-        | sed -E 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//'
+    code || /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ || !/[[:alnum:]]/ { next }
+    { print }'
 }
 
 # The first non-empty line, plus a last line when it is not the first line
-# itself. Which last line, by the speak_last_line option:
+# itself. Which last line, by the speak_last_line option (see state.sh):
 #   next (default)  the last "Next:" line (the ADHD plugin's next action)
 #   always          the "Next:" line, else the last line of prose
 #   off             none
 first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
-last_mode=$(trim_ws "${CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE:-}" | tr '[:upper:]' '[:lower:]')
-next=""
-case "$last_mode" in
-    off | false | none | no | 0) ;;
-    *)
-        next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
-        [ -z "$next" ] && [ "$last_mode" = always ] \
-            && next=$(printf '%s\n' "$msg" | last_prose | clean)
-        ;;
-esac
+last_line_mode
+last=""
+[ "$last_mode" != off ] \
+    && last=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
+[ -z "$last" ] && [ "$last_mode" = always ] \
+    && last=$(printf '%s\n' "$msg" | prose | tail -n1 | clean)
 
 line="$first"
 # The watcher already read the reply's first line.
@@ -157,8 +149,8 @@ if [ -n "$earlier" ]; then
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
 fi
-if [ -n "$next" ] && [ "$next" != "$first" ]; then
-    line=$(printf '%s\n%s' "$line" "$next")
+if [ -n "$last" ] && [ "$last" != "$first" ]; then
+    line=$(printf '%s\n%s' "$line" "$last")
 fi
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0
@@ -167,7 +159,7 @@ fi
 # only when it has more hits than English; a tie prints the fallback ($1).
 guess_lang() {
     awk -v fallback="$1" '
-    /^[[:space:]]*```/ { code = !code; next }
+    /^[[:space:]]*(```|~~~)/ { code = !code; next }
     code { next }
     {
         n = split(tolower($0), w, /[^a-zà-ÿ]+/)

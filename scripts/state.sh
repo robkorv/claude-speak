@@ -127,6 +127,16 @@ save_progress_option() {
     fi
 }
 
+# The speak_last_line plugin option: which last line of a reply speak-reply.sh
+# reads after its first line. Prints next (the default, also for an unknown
+# value), always or off.
+last_line_mode() {
+    local v
+    v=$(trim_ws "${CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE:-}")
+    v=${v,,}
+    case "$v" in always | off) printf '%s' "$v" ;; *) printf next ;; esac
+}
+
 # Whether to also read the lines Claude writes while it works (watch-turn.sh),
 # for session $1. Prints "<on|off> <source>"; first match wins:
 #   1. off when spoken replies are off (effective_state)

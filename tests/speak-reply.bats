@@ -139,3 +139,105 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     [ -z "$(log_of piper)" ]
     [ ! -e "$piddir/s1.skip" ]
 }
+
+@test "speak_last_line next (default) reads no last line without Next:" {
+    stop_event s1 $'The first line.\n\nThe last line.' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "$output" = "$PIPER_EN | The first line." ]
+}
+
+@test "speak_last_line always reads the last line of prose" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    stop_event s1 $'The first line.\n\n- **The last** point\n\n| a | b |\n|---|---|\n\n```bash\nnpm test\n```\n\n---' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[0]}" = "$PIPER_EN | The first line." ]
+    [ "${lines[1]}" = "$PIPER_EN | The last point" ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "speak_last_line always prefers the Next: line" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=Always
+    stop_event s1 $'The first line.\nNext: run the tests\n\nA closing line.' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Next: run the tests" ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "speak_last_line always reads one line once when it is also the first" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    stop_event s1 $'Only line.\n\n```\ncode\n```' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "$output" = "$PIPER_EN | Only line." ]
+}
+
+@test "speak_last_line off reads only the first line" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=off
+    stop_event s1 $'The first line.\nNext: run the tests' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "$output" = "$PIPER_EN | The first line." ]
+}
+
+@test "a list marker is not read" {
+    stop_event s1 $'1. Fixed the bug\n* Next: run the tests' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[0]}" = "$PIPER_EN | Fixed the bug" ]
+    [ "${lines[1]}" = "$PIPER_EN | Next: run the tests" ]
+}
+
+@test "speak_last_line always passes over a last line that is only a URL" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    stop_event s1 $'Opened the PR.\n\nAll tests pass.\n\nhttps://github.com/a/b/pull/12' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | All tests pass." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "speak_last_line always: a code block ends only at its own fence" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    stop_event s1 $'First.\n\n```\n~~~\ncode\n```\nDone.\n\n````md\n```js\nx\n```\nmore code\n````' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Done." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "speak_last_line always skips a table without leading pipes" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    stop_event s1 $'First.\n\nClosing words.\n\na | b\n--|--\nx | y' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Closing words." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "a Next: line in a code block is not read" {
+    stop_event s1 $'First.\n\n```\nNext: step 3\n```\n\nClosing words.' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "$output" = "$PIPER_EN | First." ]
+}
+
+@test "a Next: line as a list item is read" {
+    stop_event s1 $'Done.\n- **Next:** run the tests' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Next: run the tests" ]
+}

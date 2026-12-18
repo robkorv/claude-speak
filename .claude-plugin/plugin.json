@@ -1,7 +1,7 @@
 {
   "name": "speak-reply",
-  "version": "1.2.0",
-  "description": "Read Claude's replies out loud with Piper (offline neural voice), in Dutch or English: each reply's first line and \"Next:\" line, and the lines Claude writes while it works.",
+  "version": "1.3.0",
+  "description": "Read Claude's replies out loud with Piper (offline neural voice), in Dutch or English: each reply's first line and \"Next:\" line (or last line), and the lines Claude writes while it works.",
   "author": {
     "name": "Robbert Korving",
     "url": "https://github.com/robkorv"
@@ -26,6 +26,12 @@
       "title": "Speak lines while Claude works",
       "description": "Also read the first line of the text Claude writes before a tool call (like \"Writing the spec files now.\"), as soon as it shows up. Off reads only the reply's first line and its \"Next:\" line.",
       "default": true
+    },
+    "speak_last_line": {
+      "type": "string",
+      "title": "Last line to speak",
+      "description": "Which last line of a reply to read after its first line: next (the last \"Next:\" line, as from the i-have-adhd plugin), always (the \"Next:\" line, else the last line of prose; code blocks and tables are skipped) or off (only the first line).",
+      "default": "next"
     }
   }
 }

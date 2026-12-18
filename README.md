@@ -133,6 +133,19 @@ This removes all Stop and UserPromptSubmit hooks in that file, so check `jq .hoo
 /plugin uninstall speak-reply@speak-reply
 ```
 
+## Run the tests
+
+Every pull request runs shellcheck, `claude plugin validate --strict` and the [bats](https://github.com/bats-core/bats-core) tests (`.github/workflows/test.yml`). The tests need bats 1.7 or newer; where apt has an older one (Ubuntu 22.04), use `npx bats@1.13.0 tests`. To run them locally, from the repo root:
+
+```bash
+sudo apt install shellcheck bats jq
+shellcheck scripts/*.sh scripts/claude-speak tests/test_helper.bash
+claude plugin validate --strict .
+bats tests
+```
+
+The tests pipe made-up hook events into the scripts, with fake `piper`, `aplay`, `spd-say` and `pw-metadata` that log what they are asked to play. Nothing is played and no sound card is needed; `HOME`, `SPEAK_DATA` and `XDG_RUNTIME_DIR` point into a temp folder, so your own settings are left alone.
+
 ## License
 
 MIT

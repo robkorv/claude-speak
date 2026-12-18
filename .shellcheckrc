@@ -1,0 +1,3 @@
+# Follow "source state.sh" (so no -x needed), next to the script, wherever shellcheck runs from.
+source-path=SCRIPTDIR
+external-sources=true

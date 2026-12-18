@@ -1,0 +1,35 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck --version
+      - run: shellcheck scripts/*.sh scripts/claude-speak tests/test_helper.bash
+
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+      - run: npm install -g @anthropic-ai/claude-code@2.1.352
+      - run: claude plugin validate --strict .
+
+  bats:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      # npx, not npm install -g: the runner's global npm folder needs root.
+      - run: npx --yes bats@1.13.0 --version
+      - run: npx --yes bats@1.13.0 tests

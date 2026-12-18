@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by speak-reply.sh and claude-speak (sourced, not run).
 # Works out whether spoken replies are on for a session.
 #
@@ -53,7 +54,7 @@ voice_path() {
         case "$1" in nl) v=nl_NL-pim-medium ;; *) v=en_US-lessac-medium ;; esac
     fi
     case "$v" in *.[oO][nN][nN][xX]) v="${v%.*}" ;; esac
-    # shellcheck disable=SC2016  # a literal $HOME typed into the option
+    # shellcheck disable=SC2016,SC2088  # a literal ~/ or $HOME typed into the option
     case "$v" in
         "~/"*) v="$HOME/${v#"~/"}" ;;
         '$HOME/'*) v="$HOME/${v#'$HOME/'}" ;;
@@ -151,6 +152,7 @@ progress_on() { [[ $(progress_state "$1") == on\ * ]]; }
 # plugin data folder. volume_get sets $volume (no subshell: it runs on every
 # reply); volume_set takes 0-100, with or without %, and fails on anything else.
 volumefile="$datadir/volume"
+# shellcheck disable=SC2034  # $volume is read by the script that sources this
 volume_get() {
     local v
     { read -r v < "$volumefile"; } 2>/dev/null

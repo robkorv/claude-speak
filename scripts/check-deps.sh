@@ -21,6 +21,7 @@ for lang in en nl; do
 done
 command -v jq >/dev/null || missing+=("jq")
 [ ${#missing[@]} -eq 0 ] && exit 0
-msg="speak-reply: missing $(IFS=,; echo "${missing[*]}" | sed 's/,/, /g'). See the README install steps; until then replies use spd-say."
+printf -v list '%s, ' "${missing[@]}"
+msg="speak-reply: missing ${list%, }. See the README install steps; until then replies use spd-say."
 jq -n --arg m "$msg" '{systemMessage: $m}' 2>/dev/null || echo "$msg" >&2
 exit 0

@@ -116,13 +116,41 @@ fi
 # Muted for this session, by `CLAUDE_SPEAK_OFF=1`, or globally (see state.sh).
 [ "$(effective_state "$session" | cut -d' ' -f1)" = off ] && exit 0
 
-# Only the prose of a reply: drops code blocks, table rows and lines of only
-# markup (a rule like ---, a lone HTML tag).
-prose() {
+# A reply without its fenced code blocks. A block ends only at a fence of the
+# same character (` or ~), at least as long as the one that opened it, with
+# nothing after it, so a ~~~ or ``` line inside a block stays code.
+no_code() {
     awk '
-    /^[[:space:]]*(```|~~~)/ { code = !code; next }
-    code || /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ || !/[[:alnum:]]/ { next }
-    { print }'
+    {
+        s = $0
+        sub(/^[[:space:]]*/, "", s)
+        c = substr(s, 1, 1)
+        if ((c == "`" || c == "~") && substr(s, 1, 3) == c c c) {
+            n = 0
+            while (substr(s, n + 1, 1) == c) n++
+            if (!code) { code = 1; fc = c; fn = n; next }
+            if (c == fc && n >= fn && substr(s, n + 1) ~ /^[[:space:]]*$/) { code = 0; next }
+        }
+        if (!code) print
+    }'
+}
+
+# Only the prose of a reply: drops code blocks, tables (with or without
+# leading pipes) and lines of only markup (a rule like ---, a lone HTML tag).
+prose() {
+    no_code | awk '
+    # A table separator row (|---|:--:| or --|--): drop it and the header above it.
+    /\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
+        if (held ~ /\|/) held = ""
+        table = 1
+        next
+    }
+    table && /\|/ { next }
+    { table = 0 }
+    /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ || !/[[:alnum:]]/ { next }
+    # Held back one line, in case it is a table header.
+    { if (held != "") print held; held = $0 }
+    END { if (held != "") print held }'
 }
 
 # The first non-empty line, plus a last line when it is not the first line
@@ -133,10 +161,13 @@ prose() {
 first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
 last_line_mode
 last=""
+# A Next: line may be a list item (- Next:, 1. Next:); one in code is not read.
 [ "$last_mode" != off ] \
-    && last=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
+    && last=$(printf '%s\n' "$msg" | prose \
+        | grep -E '^[[:space:]>*_]*(([-+]|[0-9]+[.)])[[:space:]]+[*_]*)?Next[*_]*:' | tail -n1 | clean)
+# Cleaned before picking, so a line that is only a URL is passed over.
 [ -z "$last" ] && [ "$last_mode" = always ] \
-    && last=$(printf '%s\n' "$msg" | prose | tail -n1 | clean)
+    && last=$(printf '%s\n' "$msg" | prose | clean | grep '[[:alnum:]]' | tail -n1)
 
 line="$first"
 # The watcher already read the reply's first line.
@@ -155,12 +186,10 @@ fi
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0
 
-# Guess Dutch or English from common words (code blocks skipped): Dutch wins
+# Guess Dutch or English from common words: Dutch wins
 # only when it has more hits than English; a tie prints the fallback ($1).
 guess_lang() {
     awk -v fallback="$1" '
-    /^[[:space:]]*(```|~~~)/ { code = !code; next }
-    code { next }
     {
         n = split(tolower($0), w, /[^a-zà-ÿ]+/)
         for (i = 1; i <= n; i++) {
@@ -174,7 +203,8 @@ guess_lang() {
 # Each spoken line gets its own language, so an English line before a quoted
 # Dutch text is still read in English. A line that ties falls back to the
 # language of the whole reply.
-reply_lang=$(printf '%s\n' "$msg" | guess_lang en)
+# Code blocks are left out of that guess.
+reply_lang=$(printf '%s\n' "$msg" | no_code | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.
 segments=()

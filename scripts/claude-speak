@@ -130,7 +130,7 @@ case "${1:-stop}" in
         set_session on; status ;;
     global)
         case "$2" in
-            off) stop_all; touch "$muteflag"; status ;;
+            off) stop_all; mkdir -p "${muteflag%/*}" && touch "$muteflag"; status ;;
             on)  rm -f "$muteflag"; status ;;
             *)   echo "usage: claude-speak global on|off" >&2; exit 2 ;;
         esac ;;

@@ -14,17 +14,18 @@ voice_en=$(voice_path en)
 voice_nl=$(voice_path nl)
 
 # Make one line speakable: drop a list marker, URLs (a markdown link keeps its
-# text) and markdown symbols, squeeze spaces.
+# text) and markdown symbols, squeeze spaces. A line of only a path
+# (/a/b, ~/a, ./a) becomes empty.
 clean() {
     sed -E \
         -e 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//' \
         -e 's/\[([^]]*)\]\([^)]*\)/\1/g' \
-        -e 's#<(https?|ftp)://[^>]*>##g' \
-        -e 's#(https?|ftp)://[^[:space:])]*##g' \
+        -e 's#<(https?|ftp|file)://[^>]*>##g' \
+        -e 's#(https?|ftp|file)://[^[:space:])]*##g' \
         -e 's#www\.[^[:space:])]*##g' \
         -e 's/\(\s*\)//g' \
         | tr -d '*`#>_' \
-        | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//'
+        | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//; s#^(~|\.{1,2})?/[^ ]*$##'
 }
 
 input=$(cat)
@@ -118,7 +119,8 @@ fi
 
 # A reply without its fenced code blocks. A block ends only at a fence of the
 # same character (` or ~), at least as long as the one that opened it, with
-# nothing after it, so a ~~~ or ``` line inside a block stays code.
+# nothing after it, so a ~~~ or ``` line inside a block stays code. A ``` with
+# a backtick later on its line (```x``` is inline code) opens no block.
 no_code() {
     awk '
     {
@@ -128,7 +130,7 @@ no_code() {
         if ((c == "`" || c == "~") && substr(s, 1, 3) == c c c) {
             n = 0
             while (substr(s, n + 1, 1) == c) n++
-            if (!code) { code = 1; fc = c; fn = n; next }
+            if (!code && !(c == "`" && index(substr(s, n + 1), "`"))) { code = 1; fc = c; fn = n; next }
             if (c == fc && n >= fn && substr(s, n + 1) ~ /^[[:space:]]*$/) { code = 0; next }
         }
         if (!code) print
@@ -154,8 +156,9 @@ prose() {
     END { if (held != "") print held }'
 }
 
-# The first non-empty line, plus a last line when it is not the first line
-# itself. Which last line, by the speak_last_line option (see state.sh):
+# The first non-empty line, plus a last line when the first line does not
+# already hold it (a reply that ends on the question its first line asked).
+# Which last line, by the speak_last_line option (see state.sh):
 #   always (default)  the "Next:" line, else the last line of prose
 #   next              the last "Next:" line (the ADHD plugin's next action)
 #   off               none
@@ -165,10 +168,10 @@ read -r last_mode _ <<< "$(last_line_state)"
 last=""
 if [ "$last_mode" != off ]; then
     # Cleaned before picking: a list marker or **Next:** becomes "Next:", and a
-    # line that is only a URL (or only markup) is passed over.
+    # line that is only a URL, a path or markup is passed over.
     lines=$(printf '%s\n' "$body" | prose | clean | grep '[[:alnum:]]')
     last=$(printf '%s\n' "$lines" | grep '^Next:' | tail -n1)
-    [ -z "$last" ] && [ "$last_mode" = always ] && last=$(printf '%s\n' "$lines" | tail -n1)
+    [ -z "$last" ] && [ "$last_mode" = always ] && last=${lines##*$'\n'}
 fi
 
 line="$first"
@@ -182,7 +185,7 @@ if [ -n "$earlier" ]; then
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
 fi
-if [ -n "$last" ] && [ "$last" != "$first" ]; then
+if [[ "$first" != *"$last"* ]]; then
     line=$(printf '%s\n%s' "$line" "$last")
 fi
 

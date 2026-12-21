@@ -45,6 +45,13 @@ load test_helper
     [ "${lines[2]}" = "last line read: next (plugin option)" ]
 }
 
+@test "SessionEnd without the options keeps the saved copies" {
+    prompt_event UserPromptSubmit s1 'hi' | CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next claude_speak stop --hook
+    prompt_event SessionEnd s2 | claude_speak stop --hook
+    SPEAK_SESSION=s1 run claude_speak status
+    [ "${lines[2]}" = "last line read: next (plugin option)" ]
+}
+
 @test "on and off need a session" {
     run claude_speak off
     [ "$status" -eq 2 ]

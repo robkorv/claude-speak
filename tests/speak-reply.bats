@@ -178,6 +178,15 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     [ "$output" = "$PIPER_EN | Only line." ]
 }
 
+@test "speak_last_line always skips a last line the first line already holds" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    stop_event s1 $'Verification is done. Which rows should I fix?\n\nWhich rows should I fix?' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "$output" = "$PIPER_EN | Verification is done. Which rows should I fix?" ]
+}
+
 @test "speak_last_line off reads only the first line" {
     export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=off
     stop_event s1 $'The first line.\nNext: run the tests' | speak_reply
@@ -241,4 +250,31 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
 
     run log_of piper
     [ "${lines[1]}" = "$PIPER_EN | Next: run the tests" ]
+}
+
+@test "speak_last_line always passes over a last line that is only a file:// link" {
+    stop_event s1 $'First.\n\nClosing words.\n\nfile:///home/u/out/report.png' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Closing words." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "a line starting with inline triple-backtick code opens no code block" {
+    stop_event s1 $'First.\n\n```x``` is the command\n\nClosing words.' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Closing words." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "speak_last_line always passes over a last line that is only a path" {
+    stop_event s1 $'First.\n\nClosing words.\n\n`~/out/report.png`' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "${lines[1]}" = "$PIPER_EN | Closing words." ]
+    [ "${#lines[@]}" -eq 2 ]
 }

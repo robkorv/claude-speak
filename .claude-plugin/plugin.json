@@ -24,7 +24,7 @@
     "speak_progress": {
       "type": "boolean",
       "title": "Speak lines while Claude works",
-      "description": "Also read the first line of the text Claude writes before a tool call (like \"Writing the spec files now.\"), as soon as it shows up. Off reads only the reply's first line and its \"Next:\" line.",
+      "description": "Also read the first line of the text Claude writes before a tool call (like \"Writing the spec files now.\"), as soon as it shows up. Off reads only the reply's first and last line (see speak_last_line).",
       "default": true
     },
     "speak_last_line": {

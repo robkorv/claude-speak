@@ -127,17 +127,16 @@ option_value() {
 
 # Run from hooks: keep the saved copies in step with the options (none when unset).
 save_options() {
-    local name var gone=()
-    mkdir -p "$datadir" || return
+    local name var
+    [ -d "$datadir" ] || mkdir -p "$datadir" || return
     for name in $plugin_options; do
         var="CLAUDE_PLUGIN_OPTION_${name^^}"
         if [ -n "${!var+x}" ]; then
             printf '%s\n' "${!var}" > "$datadir/$name"
         else
-            gone+=("$datadir/$name")
+            rm -f "$datadir/$name"
         fi
     done
-    [ ${#gone[@]} -eq 0 ] || rm -f "${gone[@]}"
 }
 
 # The speak_last_line plugin option: which last line of a reply speak-reply.sh

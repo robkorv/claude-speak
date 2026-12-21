@@ -72,16 +72,17 @@ reason() {
 }
 
 status() {
-    local g; g=$(global_state)
+    local g state source; g=$(global_state)
     if [ -z "$session" ]; then
         echo "spoken replies, global: $g"
     else
-        local state source
         read -r state source <<< "$(effective_state "$session")"
         echo "spoken replies, this session: $state ($(reason "$source")); global: $g"
         read -r state source <<< "$(progress_state "$session")"
         echo "lines while Claude works, this session: $state ($(reason "$source"))"
     fi
+    read -r state source <<< "$(last_line_state)"
+    echo "last line read: $state ($(reason "$source"))"
     volume_get; echo "volume: $volume%"
 }
 
@@ -95,8 +96,8 @@ case "${1:-stop}" in
             session=$(safe_id "$session")
             prompt=$(printf '%s' "$input" | jq -r '.prompt // empty' 2>/dev/null)
             transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
-            # For `/speak-reply:speak status`, whose bash doesn't get the option.
-            save_progress_option
+            # For `/speak-reply:speak status`, whose bash doesn't get the options.
+            save_options
             [ -n "$session" ] || exit 0
             # Not the user talking: leave the speech running, so the reply
             # queues. Otherwise stop it (this takes the lock, kept from here on).

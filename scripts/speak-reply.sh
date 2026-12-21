@@ -156,12 +156,12 @@ prose() {
 
 # The first non-empty line, plus a last line when it is not the first line
 # itself. Which last line, by the speak_last_line option (see state.sh):
-#   next (default)  the last "Next:" line (the ADHD plugin's next action)
-#   always          the "Next:" line, else the last line of prose
-#   off             none
+#   always (default)  the "Next:" line, else the last line of prose
+#   next              the last "Next:" line (the ADHD plugin's next action)
+#   off               none
 first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
 body=$(printf '%s\n' "$msg" | no_code)
-last_mode=$(last_line_mode)
+read -r last_mode _ <<< "$(last_line_state)"
 last=""
 if [ "$last_mode" != off ]; then
     # Cleaned before picking: a list marker or **Next:** becomes "Next:", and a

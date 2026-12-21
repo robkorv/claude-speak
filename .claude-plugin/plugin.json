@@ -30,8 +30,8 @@
     "speak_last_line": {
       "type": "string",
       "title": "Last line to speak",
-      "description": "Which last line of a reply to read after its first line: next (the last \"Next:\" line, as from the i-have-adhd plugin), always (the \"Next:\" line, else the last line of prose; code blocks and tables are skipped) or off (only the first line).",
-      "default": "next"
+      "description": "Which last line of a reply to read after its first line: always (the \"Next:\" line, else the last line of prose; code blocks and tables are skipped), next (only the last \"Next:\" line, as from the i-have-adhd plugin) or off (only the first line).",
+      "default": "always"
     }
   }
 }

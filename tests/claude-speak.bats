@@ -35,7 +35,14 @@ load test_helper
     SPEAK_SESSION=s1 run claude_speak on
     [ "${lines[0]}" = "spoken replies, this session: on (set in this session); global: off" ]
     [ "${lines[1]}" = "lines while Claude works, this session: on (default)" ]
-    [ "${lines[2]}" = "volume: 100%" ]
+    [ "${lines[2]}" = "last line read: always (default)" ]
+    [ "${lines[3]}" = "volume: 100%" ]
+}
+
+@test "status shows the speak_last_line option a hook saved" {
+    prompt_event UserPromptSubmit s1 'hi' | CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next claude_speak stop --hook
+    SPEAK_SESSION=s1 run claude_speak status
+    [ "${lines[2]}" = "last line read: next (plugin option)" ]
 }
 
 @test "on and off need a session" {

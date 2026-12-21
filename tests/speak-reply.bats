@@ -140,7 +140,8 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     [ ! -e "$piddir/s1.skip" ]
 }
 
-@test "speak_last_line next (default) reads no last line without Next:" {
+@test "speak_last_line next reads no last line without Next:" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next
     stop_event s1 $'The first line.\n\nThe last line.' | speak_reply
     wait_quiet
 
@@ -148,8 +149,7 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     [ "$output" = "$PIPER_EN | The first line." ]
 }
 
-@test "speak_last_line always reads the last line of prose" {
-    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+@test "speak_last_line always (default) reads the last line of prose" {
     stop_event s1 $'The first line.\n\n- **The last** point\n\n| a | b |\n|---|---|\n\n```bash\nnpm test\n```\n\n---' | speak_reply
     wait_quiet
 
@@ -231,7 +231,8 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     wait_quiet
 
     run log_of piper
-    [ "$output" = "$PIPER_EN | First." ]
+    [ "${lines[1]}" = "$PIPER_EN | Closing words." ]
+    [ "${#lines[@]}" -eq 2 ]
 }
 
 @test "a Next: line as a list item is read" {

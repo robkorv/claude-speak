@@ -107,34 +107,49 @@ trim_ws() {
     printf '%s' "${s%"${s##*[![:space:]]}"}"
 }
 
-# The speak_progress plugin option. Hooks get it as CLAUDE_PLUGIN_OPTION_*, the
-# /speak command's bash does not, so each hook saves it (save_progress_option)
-# and the command reads that copy.
-progress_option() {
-    if [ -n "${CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS+x}" ]; then
-        printf '%s' "$CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS"
+# Plugin options. Hooks get them as CLAUDE_PLUGIN_OPTION_*, the /speak
+# command's bash does not, so each hook saves them (save_options) and the
+# command reads that copy. Their defaults are in plugin.json; the functions
+# below fall back to the same values when an option is unset.
+plugin_options="speak_progress speak_last_line"
+
+# option_value <name>: the option's value, trimmed and in lower case.
+option_value() {
+    local var="CLAUDE_PLUGIN_OPTION_${1^^}" v=""
+    if [ -n "${!var+x}" ]; then
+        v=${!var}
     else
-        head -n1 "$datadir/speak_progress" 2>/dev/null
+        IFS= read -r v 2>/dev/null < "$datadir/$1"
     fi
+    v=$(trim_ws "$v")
+    printf '%s' "${v,,}"
 }
 
-# Run from hooks: keep the saved copy in step with the option (none when unset).
-save_progress_option() {
-    if [ -n "${CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS+x}" ]; then
-        mkdir -p "$datadir" && printf '%s\n' "$CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS" > "$datadir/speak_progress"
-    else
-        rm -f "$datadir/speak_progress"
-    fi
+# Run from hooks: keep the saved copies in step with the options (none when unset).
+save_options() {
+    local name var gone=()
+    mkdir -p "$datadir" || return
+    for name in $plugin_options; do
+        var="CLAUDE_PLUGIN_OPTION_${name^^}"
+        if [ -n "${!var+x}" ]; then
+            printf '%s\n' "${!var}" > "$datadir/$name"
+        else
+            gone+=("$datadir/$name")
+        fi
+    done
+    [ ${#gone[@]} -eq 0 ] || rm -f "${gone[@]}"
 }
 
 # The speak_last_line plugin option: which last line of a reply speak-reply.sh
-# reads after its first line. Prints next (the default, also for an unknown
-# value), always or off.
-last_line_mode() {
+# reads after its first line. Prints "<always|next|off> <option|default>":
+# always is the default, also for an unknown value.
+last_line_state() {
     local v
-    v=$(trim_ws "${CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE:-}")
-    v=${v,,}
-    case "$v" in always | off) printf '%s' "$v" ;; *) printf next ;; esac
+    v=$(option_value speak_last_line)
+    case "$v" in
+        always | next | off) echo "$v option" ;;
+        *) echo "always default" ;;
+    esac
 }
 
 # Whether to also read the lines Claude writes while it works (watch-turn.sh),
@@ -148,7 +163,7 @@ progress_state() {
     [[ $(effective_state "$1") == off\ * ]] && { echo "off muted"; return; }
     v=$(session_state "$1" .progress)
     [ -n "$v" ] && { echo "$v session"; return; }
-    v=$(trim_ws "$(progress_option)" | tr '[:upper:]' '[:lower:]')
+    v=$(option_value speak_progress)
     case "$v" in
         false | 0 | off | no) echo "off option" ;;
         '') echo "on default" ;;

@@ -180,6 +180,28 @@ spoken() {
     [ "$output" = "The first line." ]
 }
 
+@test "the session's last setting picks the last line, over the option" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=off
+    SPEAK_SESSION=s1 claude_speak last always
+    spoken $'The first line.\n\nThe last line.'
+    [ "$output" = $'The first line.\nThe last line.' ]
+
+    : > "$LOG"
+    SPEAK_SESSION=s1 claude_speak last next
+    spoken $'The first line.\nNext: run the tests\n\nA closing line.'
+    [ "$output" = $'The first line.\nNext: run the tests' ]
+
+    : > "$LOG"
+    spoken $'The first line.\n\nThe last line.'
+    [ "$output" = "The first line." ]
+
+    : > "$LOG"
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=always
+    SPEAK_SESSION=s1 claude_speak last off
+    spoken $'The first line.\nNext: run the tests'
+    [ "$output" = "The first line." ]
+}
+
 @test "a list marker is not read" {
     spoken $'1. Fixed the bug\n* Next: run the tests'
     [ "$output" = $'Fixed the bug\nNext: run the tests' ]

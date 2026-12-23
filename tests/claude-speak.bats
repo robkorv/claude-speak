@@ -35,21 +35,52 @@ load test_helper
     SPEAK_SESSION=s1 run claude_speak on
     [ "${lines[0]}" = "spoken replies, this session: on (set in this session); global: off" ]
     [ "${lines[1]}" = "lines while Claude works, this session: on (default)" ]
-    [ "${lines[2]}" = "last line read: always (default)" ]
+    [ "${lines[2]}" = "last line read, this session: always (default)" ]
     [ "${lines[3]}" = "volume: 100%" ]
 }
 
 @test "status shows the speak_last_line option a hook saved" {
     prompt_event UserPromptSubmit s1 'hi' | CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next claude_speak stop --hook
     SPEAK_SESSION=s1 run claude_speak status
-    [ "${lines[2]}" = "last line read: next (plugin option)" ]
+    [ "${lines[2]}" = "last line read, this session: next (plugin option)" ]
 }
 
 @test "SessionEnd without the options keeps the saved copies" {
     prompt_event UserPromptSubmit s1 'hi' | CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next claude_speak stop --hook
     prompt_event SessionEnd s2 | claude_speak stop --hook
     SPEAK_SESSION=s1 run claude_speak status
-    [ "${lines[2]}" = "last line read: next (plugin option)" ]
+    [ "${lines[2]}" = "last line read, this session: next (plugin option)" ]
+}
+
+@test "last in a session wins over the option, and only there" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next
+    SPEAK_SESSION=s1 run claude_speak last off
+    [ "${lines[2]}" = "last line read, this session: off (set in this session)" ]
+    SPEAK_SESSION=s2 run claude_speak status
+    [ "${lines[2]}" = "last line read, this session: next (plugin option)" ]
+}
+
+@test "last refuses a missing or unknown value and changes nothing" {
+    SPEAK_SESSION=s1 claude_speak last next
+    local v
+    for v in "" on sometimes; do
+        SPEAK_SESSION=s1 run claude_speak last $v
+        [ "$status" -eq 2 ]
+        [ "$output" = "usage: claude-speak last always|next|off" ]
+    done
+    SPEAK_SESSION=s1 run claude_speak status
+    [ "${lines[2]}" = "last line read, this session: next (set in this session)" ]
+}
+
+@test "last needs a session" {
+    run claude_speak last off
+    [ "$status" -eq 2 ]
+    [[ $output == "no session id here"* ]]
+}
+
+@test "status without a session shows the last line setting" {
+    run claude_speak status
+    [ "${lines[1]}" = "last line read: always (default)" ]
 }
 
 @test "on and off need a session" {

@@ -18,19 +18,21 @@ safe_id() { printf '%s' "$1" | tr -cd 'A-Za-z0-9-'; }
 
 global_state() { [ -e "$muteflag" ] && echo off || echo on; }
 
-# Prints "on" or "off" when the session has its own setting, nothing otherwise.
-# $2 picks the setting: empty for spoken replies, .progress for lines while
-# Claude works. A damaged file counts as no setting.
+# session_state <session> <setting> <value>...: the session's own setting,
+# nothing when it has none. The setting is the file's suffix: empty for spoken
+# replies, .progress for lines while Claude works, .last for the last line. A
+# file with none of the given values (damaged) counts as no setting.
 session_state() {
-    local id f v; id=$(safe_id "$1"); f="$sessiondir/$id${2:-}"
+    local id f v ok; id=$(safe_id "$1"); f="$sessiondir/$id$2"
     [ -n "$id" ] && [ -f "$f" ] || return 0
-    v=$(head -n1 "$f")
-    case "$v" in on | off) echo "$v" ;; esac
+    v=$(head -n1 "$f"); shift 2
+    for ok in "$@"; do [ "$v" = "$ok" ] && echo "$v"; done
+    return 0
 }
 
 # Prints "on" or "off", plus why, as "<state> <source>".
 effective_state() {
-    local s; s=$(session_state "$1")
+    local s; s=$(session_state "$1" "" on off)
     if [ -n "$s" ]; then echo "$s session"
     elif [ -n "$CLAUDE_SPEAK_OFF" ]; then echo "off env"
     else echo "$(global_state) global"
@@ -139,11 +141,17 @@ save_options() {
     done
 }
 
-# The speak_last_line plugin option: which last line of a reply speak-reply.sh
-# reads after its first line. Prints "<always|next|off> <option|default>":
-# always is the default, also for an unknown value.
+# Which last line of a reply speak-reply.sh reads after its first line, for
+# session $1. next is based on how the i-have-adhd plugin works: it ends a reply
+# with a "Next:" line (https://github.com/ayghri/i-have-adhd).
+# Prints "<always|next|off> <source>"; first match wins:
+#   1. the session setting, made with `/speak-reply:speak last always|next|off`
+#   2. the speak_last_line plugin option
+#   3. always, also for an unknown value
 last_line_state() {
     local v
+    v=$(session_state "$1" .last always next off)
+    [ -n "$v" ] && { echo "$v session"; return; }
     v=$(option_value speak_last_line)
     case "$v" in
         always | next | off) echo "$v option" ;;
@@ -160,7 +168,7 @@ last_line_state() {
 progress_state() {
     local v
     [[ $(effective_state "$1") == off\ * ]] && { echo "off muted"; return; }
-    v=$(session_state "$1" .progress)
+    v=$(session_state "$1" .progress on off)
     [ -n "$v" ] && { echo "$v session"; return; }
     v=$(option_value speak_progress)
     case "$v" in

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop hook: speak the first line of prose of Claude's last reply, and its
-# last "Next:" line (or last line, see speak_last_line), with Piper.
+# last "Next:" line (or last line, see last_line_state in state.sh), with Piper.
 # Watch mode (run by watch-turn.sh while Claude works): speak the first line
 # of each text Claude wrote since the last run ("Writing the spec files now."),
 # right when it shows up.
@@ -235,7 +235,7 @@ first="" last="" line=""
 if [ -n "$msg" ]; then
     lang_text="$msg"
     first=$(first_line "$msg")
-    read -r last_mode _ <<< "$(last_line_state)"
+    read -r last_mode _ <<< "$(last_line_state "$session")"
     [ "$last_mode" = off ] || last=$(next_lines "$msg" "$last_mode" | tail -n1)
     # Unless the watcher already read the reply's first line.
     [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] || line="$first"

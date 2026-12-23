@@ -146,3 +146,13 @@ load test_helper
     no_files
     grep -q '^spd-say -C$' "$LOG"
 }
+
+@test "only the user can start the /speak command, and its texts are quoted" {
+    # $ARGUMENTS goes into bash as is, so Claude must not fill it in.
+    local f="$BATS_TEST_DIRNAME/../commands/speak.md" key
+    grep -qx 'disable-model-invocation: true' "$f"
+    # Unquoted, a ": " in the text makes the frontmatter invalid YAML.
+    for key in description argument-hint; do
+        sed -n "s/^$key: //p" "$f" | jq -e 'type == "string"'
+    done
+}

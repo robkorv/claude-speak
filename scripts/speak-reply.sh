@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stop hook: speak the first non-empty line of Claude's last reply, and its
-# last "Next:" line, with Piper.
+# Stop hook: speak the first line of prose of Claude's last reply, and its
+# last "Next:" line (or last line, see speak_last_line), with Piper.
 # Watch mode (run by watch-turn.sh while Claude works): speak the first line
 # of each text Claude wrote since the last run ("Writing the spec files now."),
 # right when it shows up.
@@ -13,13 +13,17 @@ piper="$HOME/.local/bin/piper"
 voice_en=$(voice_path en)
 voice_nl=$(voice_path nl)
 
-# Make one line speakable: drop URLs (a markdown link keeps its text) and
-# markdown symbols, squeeze spaces.
+# The URLs clean drops (it also drops www. ones).
+url_re='(https?|ftp|file)://'
+
+# Make one line speakable: drop a list marker, URLs (a markdown link keeps its
+# text) and markdown symbols, squeeze spaces.
 clean() {
     sed -E \
+        -e 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//' \
         -e 's/\[([^]]*)\]\([^)]*\)/\1/g' \
-        -e 's#<(https?|ftp)://[^>]*>##g' \
-        -e 's#(https?|ftp)://[^[:space:])]*##g' \
+        -e "s#<${url_re}[^>]*>##g" \
+        -e "s#${url_re}[^[:space:])]*##g" \
         -e 's#www\.[^[:space:])]*##g' \
         -e 's/\(\s*\)//g' \
         | tr -d '*`#>_' \
@@ -50,10 +54,10 @@ fi
 lock_piddir
 
 # Text Claude wrote earlier in this turn, before a tool call ("Writing the spec
-# files now."), is not in last_assistant_message. Take the first line of each
-# such text block from the transcript: everything after the line the previous
-# hook of this session got to (<session>.pos), or, the first time, after the
-# last prompt the user typed. The watcher normally speaks these already, so
+# files now."), is not in last_assistant_message. Take each such text block (in
+# base64, one per line) from the transcript: everything after the line the
+# previous hook of this session got to (<session>.pos), or, the first time,
+# after the last prompt the user typed. The watcher normally speaks these already, so
 # Stop finds only what it missed. Skip the final message itself, and the
 # previous turn's final message in case it reached the transcript after its
 # Stop ran.
@@ -85,15 +89,10 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
             select(.type == "assistant" and .isSidechain != true)
             | .message.content[]? | select(.type == "text") | .text
             | select(trim != ($msg | trim) and trim != ($prev | trim))
-            | [splits("\n") | select(test("\\S"))][0] // empty' 2>/dev/null)
+            | select(test("\\S")) | @base64' 2>/dev/null)
     if [ "$pre" = 1 ]; then
-        block=$(tail -n +"$((pos + 1))" "$transcript" | head -n "$((total - pos))" \
-            | jq -rs --arg prev "$prev" '
-                def trim: gsub("^\\s+|\\s+$"; "");
-                [.[] | select(.type == "assistant" and .isSidechain != true)
-                 | .message.content[]? | select(.type == "text") | .text
-                 | select(trim != "" and trim != ($prev | trim))] | last // empty' 2>/dev/null)
-        [ -n "$block" ] && printf '%s' "$block" > "$blockfile"
+        # The last text of $earlier, whole.
+        [ -n "$earlier" ] && printf '%s' "$(base64 -d <<< "${earlier##*$'\n'}")" > "$blockfile"
     else
         printf '%s' "$msg" > "$lastfile"
         spoken=$(cat "$blockfile" 2>/dev/null)
@@ -103,6 +102,8 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
 fi
 # Lines while Claude works are off (see progress_state in state.sh): only the reply itself.
 [ "$pre" = 1 ] || progress_on "$session" || earlier=""
+# Watch mode, and Claude wrote nothing new: done.
+[ "$pre" = 1 ] && [ -z "$earlier" ] && exit 0
 
 # The prompt was a /speak command (flagged by the UserPromptSubmit hook): stay quiet.
 skipfile="$piddir/${session:-unknown}.skip"
@@ -115,34 +116,153 @@ fi
 # Muted for this session, by `CLAUDE_SPEAK_OFF=1`, or globally (see state.sh).
 [ "$(effective_state "$session" | cut -d' ' -f1)" = off ] && exit 0
 
-# The first non-empty line, plus the last "Next:" line (the ADHD plugin's
-# next action) when the reply has one and it is not the first line itself.
-first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
-next=$(printf '%s\n' "$msg" | grep -E '^[[:space:]>*_]*Next[*_]*:' | tail -n1 | clean)
+# A "Next:" line, also as a heading, list item or in bold (an awk regex).
+next_re='^[[:space:]#*_]*(([-+]|[0-9]+[.)])[[:space:]]+)?[*_]*Next[*_]*:'
 
-line="$first"
-# The watcher already read the reply's first line.
-[ -n "$msg" ] && [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] && line=""
+# A reply without its fenced code blocks and quote markers (>). A block ends
+# only at a fence of the same character (` or ~), at least as long as the one
+# that opened it, with nothing after it, so a ~~~ or ``` line inside a block
+# stays code. A ``` with a backtick later on its line (```x``` is inline code)
+# opens no block. A block may open right after a list marker (1. ```bash) or in
+# a quote (> ```bash), and one in a quote also ends where the quote ends. A
+# block leaves a \001 line (see next_lines). A block that never closes (a
+# ```markdown file that holds a ```bash block) still gives its last "Next:"
+# line and what follows it.
+no_code() {
+    awk -v next_re="$next_re" '
+    {
+        in_quote = /^[[:space:]]*>/
+        if (code && quoted && !in_quote) code = 0
+        line = $0
+        sub(/^[[:space:]>]*/, "", line)
+        # Inside a block outside a quote, a > is code: no fence after it counts.
+        s = code && !quoted && in_quote ? "" : line
+        if (!code) sub(/^([-+*]|[0-9]+[.)])[[:space:]]+/, "", s)
+        if (match(s, /^(```+|~~~+)/)) {
+            c = substr(s, 1, 1); n = RLENGTH; rest = substr(s, n + 1)
+            if (!code && !(c == "`" && index(rest, "`"))) {
+                code = 1; fc = c; fn = n; quoted = in_quote; tail = ""
+                print "\001"
+                next
+            }
+            if (c == fc && n >= fn && rest ~ /^[[:space:]]*$/) { code = 0; next }
+        }
+        if (!code) { print line; next }
+        if (line ~ next_re) tail = line "\n"
+        else if (tail != "") tail = tail line "\n"
+    }
+    END { if (code) printf "%s", tail }'
+}
+
+# The prose of a reply without its code blocks (no_code): drops tables (with
+# or without leading pipes) and lone HTML tags. Lines of only markup (a rule
+# like ---) are dropped after clean, by their lack of letters. A table leaves a
+# \001 line too.
+prose() {
+    awk -v autolink="<$url_re" -v next_re="$next_re" '
+    # A table separator row (|---|:--:| or --|--): drop it and the header above it.
+    /\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
+        if (held != "" && held !~ /\|/) print held
+        held = "\001"
+        table = 1
+        next
+    }
+    # A "Next:" line right below a table is no row, also with a | in it.
+    table && /\|/ && $0 !~ next_re { next }
+    { table = 0 }
+    # Not an autolink (<https://...>): next_lines marks that as a URL.
+    /^[[:space:]]*<[^>]*>[[:space:]]*$/ && $0 !~ autolink { next }
+    # Held back one line, in case it is a table header. A row with a leading
+    # pipe is dropped; the line before it is no header.
+    { if (held != "") print held; held = /^[[:space:]]*\|/ ? "" : $0 }
+    END { if (held != "") print held }'
+}
+
+# The lines of a text worth reading, cleaned: list markers and bold are gone
+# (- **Next:** becomes "Next:"), and a line of only a URL or markup is dropped.
+speakable() { no_code | prose | clean | grep '[[:alnum:]]'; }
+
+# The first line of prose of text $1, or its first line when it has none. A
+# bare "Next:" (a heading) gets its action from next_lines, so a reply with one
+# "Next:" reads it once.
+first_line() {
+    local l; l=$(printf '%s\n' "$1" | speakable | head -n1)
+    [ -n "$l" ] || l=$(printf '%s\n' "$1" | grep -m1 -v '^[[:space:]]*$' | clean)
+    [ "$l" = "Next:" ] && l=$(next_lines "$1" next | head -n1)
+    printf '%s\n' "$l"
+}
+
+# A line that is only a file path: one word with a / in it (a/b, ~/a, /a/b, but
+# not a slash command like /compact), or a path with spaces in its folders
+# (/a/My Files/b.png). There, a word after a space starts with a capital or
+# digit (not: /etc/hosts is fine, see a/b.sh), and a path from / has a folder
+# before the first space (not: /code-review Tests/a.sh). A \001 may follow, from
+# a URL dropped after the path.
+path_re='^([^ ]+/[^ ]*|(~|\.{1,2}|/[^/ ]+)/([^ /.~]+( [[:upper:][:digit:]][^ /.~]*)*/)+[^/ ]+\.[[:alnum:]]+)( \x01)?$'
+
+# The "Next:" lines of text $1, in order. When it has none, for mode $2 always
+# (not next): the last line of prose that is not a path.
+# A Next: with nothing after it (a "## Next:" heading) gets the line below it:
+# "Next: run the tests". With no line below it, or one that is not read out (a
+# code block, table, URL or path), it stays "Next:", a hint to look at the
+# screen, rather than taking an unrelated line further down.
+# \001 marks what is not read: no_code and prose leave it, the seds add it. It
+# has no letters, so speakable drops it.
+next_lines() {
+    printf '%s\n' "$1" | no_code | prose \
+        | sed -E "\#$url_re|www\.# s/\$/ \x01/" | clean | sed -E "s@$path_re@\x01@" \
+        | awk -v mode="$2" '
+    function say(l) { print l; said = 1 }
+    { hidden = gsub(/ ?\001/, ""); text = /[[:alnum:]]/ }
+    text { last = $0 }
+    /^Next:/ {
+        bare = 0
+        if (/^Next:.*[[:alnum:]]/) say($0)
+        else if (hidden) say("Next:")
+        else bare = 1
+        next
+    }
+    bare && (text || hidden) { say(text ? "Next: " $0 : "Next:"); bare = 0 }
+    END {
+        if (!said && bare) say("Next:")
+        if (!said && mode == "always" && last != "") print last
+    }'
+}
+
+# The reply's first line and its last line (see last_line_state in state.sh),
+# and the text to guess its language from.
+first="" last="" line=""
+if [ -n "$msg" ]; then
+    lang_text="$msg"
+    first=$(first_line "$msg")
+    read -r last_mode _ <<< "$(last_line_state)"
+    [ "$last_mode" = off ] || last=$(next_lines "$msg" "$last_mode" | tail -n1)
+    # Unless the watcher already read the reply's first line.
+    [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] || line="$first"
+else
+    # Watch mode has no message: use what Claude wrote since the last run.
+    lang_text=$(printf '%s\n' "$earlier" | jq -Rr '@base64d')
+fi
+
 # Earlier lines of this turn go first, in the order Claude wrote them.
 if [ -n "$earlier" ]; then
-    earlier=$(printf '%s\n' "$earlier" | while IFS= read -r l; do
-        printf '%s\n' "$l" | clean
+    earlier=$(printf '%s\n' "$earlier" | while IFS= read -r block; do
+        first_line "$(printf '%s' "$block" | base64 -d)"
     done)
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
 fi
-if [ -n "$next" ] && [ "$next" != "$first" ]; then
-    line=$(printf '%s\n%s' "$line" "$next")
-fi
+# Add the last line, unless it is the first line or the last sentence of it (a
+# reply that ends on the question its first line asked).
+[[ -z "$last" || "$first" == "$last" || "$first" == *[.!?:]" $last" ]] \
+    || line+=$'\n'"$last"
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0
 
-# Guess Dutch or English from common words (code blocks skipped): Dutch wins
-# only when it has more hits than English; a tie prints the fallback ($1).
+# Guess Dutch or English from common words: Dutch wins only when it has more
+# hits than English; a tie prints the fallback ($1).
 guess_lang() {
     awk -v fallback="$1" '
-    /^[[:space:]]*```/ { code = !code; next }
-    code { next }
     {
         n = split(tolower($0), w, /[^a-zà-ÿ]+/)
         for (i = 1; i <= n; i++) {
@@ -155,8 +275,8 @@ guess_lang() {
 
 # Each spoken line gets its own language, so an English line before a quoted
 # Dutch text is still read in English. A line that ties falls back to the
-# language of the whole reply.
-reply_lang=$(printf '%s\n' "$msg" | guess_lang en)
+# language of the whole reply, guessed without its code blocks.
+reply_lang=$(printf '%s\n' "$lang_text" | no_code | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.
 segments=()

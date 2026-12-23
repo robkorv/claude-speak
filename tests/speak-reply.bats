@@ -139,3 +139,283 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     [ -z "$(log_of piper)" ]
     [ ! -e "$piddir/s1.skip" ]
 }
+
+# spoken <message>: put what is read for a reply in $output, one line each.
+spoken() {
+    stop_event s1 "$1" | speak_reply
+    wait_quiet
+    run sed -n 's/^piper [^|]*| //p' "$LOG"
+}
+
+@test "speak_last_line next reads no last line without Next:" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next
+    spoken $'The first line.\n\nThe last line.'
+    [ "$output" = "The first line." ]
+}
+
+@test "speak_last_line always (default) reads the last line of prose" {
+    spoken $'The first line.\n\n- **The last** point\n\n| a | b |\n|---|---|\n\n```bash\nnpm test\n```\n\n---'
+    [ "$output" = $'The first line.\nThe last point' ]
+}
+
+@test "speak_last_line always prefers the Next: line" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=Always
+    spoken $'The first line.\nNext: run the tests\n\nA closing line.'
+    [ "$output" = $'The first line.\nNext: run the tests' ]
+}
+
+@test "speak_last_line always reads one line once when it is also the first" {
+    spoken $'Only line.\n\n```\ncode\n```'
+    [ "$output" = "Only line." ]
+}
+
+@test "speak_last_line always skips a last line the first line already holds" {
+    spoken $'Verification is done. Which rows should I fix?\n\nWhich rows should I fix?'
+    [ "$output" = "Verification is done. Which rows should I fix?" ]
+}
+
+@test "speak_last_line off reads only the first line" {
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=off
+    spoken $'The first line.\nNext: run the tests'
+    [ "$output" = "The first line." ]
+}
+
+@test "a list marker is not read" {
+    spoken $'1. Fixed the bug\n* Next: run the tests'
+    [ "$output" = $'Fixed the bug\nNext: run the tests' ]
+}
+
+@test "speak_last_line always passes over a last line that is only a URL" {
+    spoken $'Opened the PR.\n\nAll tests pass.\n\nhttps://github.com/a/b/pull/12'
+    [ "$output" = $'Opened the PR.\nAll tests pass.' ]
+}
+
+@test "speak_last_line always: a code block ends only at its own fence" {
+    spoken $'First.\n\n```\n~~~\ncode\n```\nDone.\n\n````md\n```js\nx\n```\nmore code\n````'
+    [ "$output" = $'First.\nDone.' ]
+}
+
+@test "speak_last_line always skips a table without leading pipes" {
+    spoken $'First.\n\nClosing words.\n\na | b\n--|--\nx | y'
+    [ "$output" = $'First.\nClosing words.' ]
+}
+
+@test "a Next: line in a code block is not read" {
+    spoken $'First.\n\n```\nNext: step 3\n```\n\nClosing words.'
+    [ "$output" = $'First.\nClosing words.' ]
+}
+
+@test "a Next: line as a list item is read" {
+    spoken $'Done.\n- **Next:** run the tests'
+    [ "$output" = $'Done.\nNext: run the tests' ]
+}
+
+@test "speak_last_line always passes over a last line that is only a file:// link" {
+    spoken $'First.\n\nClosing words.\n\nfile:///home/u/out/report.png'
+    [ "$output" = $'First.\nClosing words.' ]
+}
+
+@test "a line starting with inline triple-backtick code opens no code block" {
+    spoken $'First.\n\n```x``` is the command\n\nClosing words.'
+    [ "$output" = $'First.\nClosing words.' ]
+}
+
+@test "speak_last_line always passes over a last line that is only a path" {
+    spoken $'First.\n\nClosing words.\n\n`~/out/report.png`'
+    [ "$output" = $'First.\nClosing words.' ]
+}
+
+# watch_then_stop <message>: the watcher reads the reply first, then Stop runs.
+watch_then_stop() {
+    local t="$T/transcript.jsonl"
+    jq -nc '{type: "user", message: {content: "hi"}}' > "$t"
+    jq -nc --arg m "$1" '{type: "assistant", message: {content: [{type: "text", text: $m}]}}' >> "$t"
+    jq -nc --arg t "$t" '{hook_event_name: "Watch", session_id: "s1", transcript_path: $t}' | speak_reply
+    stop_event s1 "$1" | jq -c --arg t "$t" '.transcript_path = $t' | speak_reply
+    wait_quiet
+    run log_of piper
+}
+
+@test "a Next: line after a code block opened on a list line is read" {
+    spoken $'Done.\n\n1. ```bash\n   npm test\n   ```\n\nNext: run it'
+    [ "$output" = $'Done.\nNext: run it' ]
+}
+
+@test "a Next: line with a pipe right above a table is read" {
+    spoken $'Done.\n\nNext: run `cat x | jq`:\n| a | b |\n|---|---|\n| 1 | 2 |'
+    [ "$output" = $'Done.\nNext: run cat x | jq:' ]
+}
+
+@test "a Next: line with a pipe right below a table is read" {
+    spoken $'Done.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n**Next:** run `a|b`'
+    [ "$output" = $'Done.\nNext: run a|b' ]
+}
+
+@test "a last Next: line that is the start of the first one is read" {
+    spoken $'Next: push the branch\n\nSome text.\n\nNext: push'
+    [ "$output" = $'Next: push the branch\nNext: push' ]
+}
+
+@test "a short last line that is inside a word of the first line is read" {
+    spoken $'Ran 15 tests, all pass.\n\nHow many failed?\n\n5'
+    [ "$output" = $'Ran 15 tests, all pass.\n5' ]
+}
+
+@test "a bare Next: heading reads the action below it" {
+    spoken $'Done.\n\n## Next:\n\n- run the tests\n- push'
+    [ "$output" = $'Done.\nNext: run the tests' ]
+}
+
+@test "a bare Next: above a code block does not take a later line" {
+    spoken $'Done.\n\nNext:\n```bash\nnpm test\n```\n\nLet me know if it fails.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a Next: line with only a URL does not take a later line" {
+    spoken $'Done.\n\nNext: https://github.com/a/b/pull/1\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a bare Next: above a table or a path does not take a later line" {
+    spoken $'Done.\n\nNext:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+    : > "$LOG"
+    spoken $'Done.\n\nNext:\n\nscripts/state.sh\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a slash command as the last line is read" {
+    spoken $'Run this:\n\n/reload-plugins'
+    [ "$output" = $'Run this:\n/reload-plugins' ]
+}
+
+@test "a slash command as the first line is read" {
+    spoken $'/compact\n\nThat frees up context.'
+    [ "${lines[0]}" = "/compact" ]
+}
+
+@test "speak_last_line always passes over a relative path" {
+    spoken $'First.\n\nClosing.\n\nscripts/state.sh'
+    [ "$output" = $'First.\nClosing.' ]
+}
+
+@test "speak_last_line always passes over a path with a space" {
+    spoken $'First.\n\nClosing.\n\n/home/u/My Files/a.png'
+    [ "$output" = $'First.\nClosing.' ]
+}
+
+@test "a reply that starts with a code block reads its first line of prose" {
+    spoken $'```bash\nnpm test\n```\n\nRun that.'
+    [ "$output" = "Run that." ]
+}
+
+@test "a reply that starts with a table reads its first line of prose" {
+    spoken $'| a | b |\n|---|---|\n| 1 | 2 |\n\nThat is all.'
+    [ "$output" = "That is all." ]
+}
+
+@test "a sentence that starts with a path is read" {
+    spoken $'First.\n\n/home/u/a.sh now calls scripts/b.sh'
+    [ "$output" = $'First.\n/home/u/a.sh now calls scripts/b.sh' ]
+}
+
+@test "a reply the watcher reads first also starts at its first line of prose" {
+    watch_then_stop $'```bash\nnpm test\n```\n\nRun that.'
+    [ "$output" = "$PIPER_EN | Run that." ]
+}
+
+@test "a slash command with a file argument is read" {
+    spoken $'Done.\n\nClosing.\n\n/code-review scripts/state.sh'
+    [ "$output" = $'Done.\n/code-review scripts/state.sh' ]
+    : > "$LOG"
+    spoken $'Done.\n\nNext:\n\n/code-review scripts/state.sh'
+    [ "$output" = $'Done.\nNext: /code-review scripts/state.sh' ]
+}
+
+@test "a sentence that starts with a path and ends in a file is read" {
+    spoken $'Done.\n\nClosing.\n\n/etc/hosts is unchanged, I edited scripts/b.sh'
+    [ "$output" = $'Done.\n/etc/hosts is unchanged, I edited scripts/b.sh' ]
+}
+
+@test "a bare Next: above an autolink does not take a later line" {
+    spoken $'Done.\n\nNext:\n\n<https://github.com/a/b/pull/1>\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "speak_last_line always passes over a home path with a space" {
+    spoken $'First.\n\nClosing.\n\n~/My Files/a.png'
+    [ "$output" = $'First.\nClosing.' ]
+}
+
+@test "a code block or table in a quote is not read as the last line" {
+    spoken $'Done.\n\nThat is all.\n\n> ```bash\n> npm test\n> ```'
+    [ "$output" = $'Done.\nThat is all.' ]
+    : > "$LOG"
+    spoken $'Done.\n\nThat is all.\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |'
+    [ "$output" = $'Done.\nThat is all.' ]
+}
+
+@test "a bare Next: above a quoted code block does not take a later line" {
+    spoken $'Done.\n\nNext:\n\n> ```bash\n> npm test\n> ```\n\nBye.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a code block in a quote ends where the quote ends" {
+    spoken $'Done.\n\n> ```bash\n> npm test\n\nThat is all.'
+    [ "$output" = $'Done.\nThat is all.' ]
+}
+
+@test "a quoted fence inside a code block does not end it" {
+    spoken $'Done.\n\nThat is all.\n\n```markdown\n> ```\nText in the file.\n```'
+    [ "$output" = $'Done.\nThat is all.' ]
+}
+
+@test "a Next: line after a code block that never closes is read" {
+    local file=$'Here is the file.\n\n```markdown\n# Install\n```bash\nnpm i\n```\nThen restart.\n```\n\n'
+    spoken "${file}Next: commit it"
+    [ "$output" = $'Here is the file.\nNext: commit it' ]
+    : > "$LOG"
+    spoken "${file}## Next:"$'\n\n- commit it'
+    [ "$output" = $'Here is the file.\nNext: commit it' ]
+}
+
+@test "a reply that opens with a bare Next: heading reads it once" {
+    spoken $'## Next:\n\n- run the tests'
+    [ "$output" = "Next: run the tests" ]
+}
+
+@test "an opening bare Next: keeps its own action when a later Next: follows" {
+    spoken $'## Next:\n\n- run the tests\n\nLater on.\n\nNext: push'
+    [ "$output" = $'Next: run the tests\nNext: push' ]
+}
+
+@test "a bare Next: with nothing below it is read" {
+    local mode
+    for mode in always next off; do
+        : > "$LOG"
+        export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=$mode
+        spoken 'Next:'
+        [ "$output" = "Next:" ]
+    done
+    : > "$LOG"
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next
+    spoken $'Done.\n\n## Next:'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a bare Next: heading the watcher reads first is read once" {
+    watch_then_stop $'## Next:\n\n- run the tests'
+    [ "$output" = "$PIPER_EN | Next: run the tests" ]
+}
+
+@test "the watcher reads a short Dutch first line in Dutch" {
+    watch_then_stop $'Klaar.\n\nDe tests zijn groen en het werkt.'
+    [ "${lines[0]}" = "$PIPER_NL | Klaar." ]
+    [ "${lines[1]}" = "$PIPER_NL | De tests zijn groen en het werkt." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "a lone HTML tag in a quote is not read as the last line" {
+    spoken $'Done.\n\nThat is all.\n\n> <details>'
+    [ "$output" = $'Done.\nThat is all.' ]
+}

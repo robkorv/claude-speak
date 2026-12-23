@@ -20,8 +20,7 @@ setup() {
     export HOME="$T/home" SPEAK_DATA="$T/data" XDG_RUNTIME_DIR="$T/run"
     export LOG="$T/log" PATH="$T/bin:$PATH"
     unset CLAUDE_SPEAK_OFF SPEAK_SESSION CLAUDE_PLUGIN_DATA \
-        CLAUDE_PLUGIN_OPTION_VOICE_EN CLAUDE_PLUGIN_OPTION_VOICE_NL \
-        CLAUDE_PLUGIN_OPTION_SPEAK_PROGRESS
+        "${!CLAUDE_PLUGIN_OPTION_@}"
     # The scripts' own paths and helpers ($piddir, voice_path, stop_reply),
     # in the sandbox above.
     # shellcheck source=../scripts/state.sh

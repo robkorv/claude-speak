@@ -54,10 +54,10 @@ fi
 lock_piddir
 
 # Text Claude wrote earlier in this turn, before a tool call ("Writing the spec
-# files now."), is not in last_assistant_message. Take each such text block
-# (in base64, one per line) from the transcript: everything after the line the previous
-# hook of this session got to (<session>.pos), or, the first time, after the
-# last prompt the user typed. The watcher normally speaks these already, so
+# files now."), is not in last_assistant_message. Take each such text block (in
+# base64, one per line) from the transcript: everything after the line the
+# previous hook of this session got to (<session>.pos), or, the first time,
+# after the last prompt the user typed. The watcher normally speaks these already, so
 # Stop finds only what it missed. Skip the final message itself, and the
 # previous turn's final message in case it reached the transcript after its
 # Stop ran.
@@ -91,13 +91,8 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
             | select(trim != ($msg | trim) and trim != ($prev | trim))
             | select(test("\\S")) | @base64' 2>/dev/null)
     if [ "$pre" = 1 ]; then
-        block=$(tail -n +"$((pos + 1))" "$transcript" | head -n "$((total - pos))" \
-            | jq -rs --arg prev "$prev" '
-                def trim: gsub("^\\s+|\\s+$"; "");
-                [.[] | select(.type == "assistant" and .isSidechain != true)
-                 | .message.content[]? | select(.type == "text") | .text
-                 | select(trim != "" and trim != ($prev | trim))] | last // empty' 2>/dev/null)
-        [ -n "$block" ] && printf '%s' "$block" > "$blockfile"
+        # The last text of $earlier, whole.
+        [ -n "$earlier" ] && printf '%s' "$(base64 -d <<< "${earlier##*$'\n'}")" > "$blockfile"
     else
         printf '%s' "$msg" > "$lastfile"
         spoken=$(cat "$blockfile" 2>/dev/null)
@@ -124,14 +119,15 @@ fi
 # A "Next:" line, also as a heading, list item or in bold (an awk regex).
 next_re='^[[:space:]#*_]*(([-+]|[0-9]+[.)])[[:space:]]+)?[*_]*Next[*_]*:'
 
-# A reply without its fenced code blocks and quote markers (>). A block ends only at a fence of the
-# same character (` or ~), at least as long as the one that opened it, with
-# nothing after it, so a ~~~ or ``` line inside a block stays code. A ``` with
-# a backtick later on its line (```x``` is inline code) opens no block. A block
-# may open right after a list marker (1. ```bash) or in a quote (> ```bash), and
-# one in a quote also ends where the quote ends. A block leaves a \001 line (see
-# next_lines). A block that never closes (a ```markdown file that holds a ```bash
-# block) still gives its last "Next:" line and what follows it.
+# A reply without its fenced code blocks and quote markers (>). A block ends
+# only at a fence of the same character (` or ~), at least as long as the one
+# that opened it, with nothing after it, so a ~~~ or ``` line inside a block
+# stays code. A ``` with a backtick later on its line (```x``` is inline code)
+# opens no block. A block may open right after a list marker (1. ```bash) or in
+# a quote (> ```bash), and one in a quote also ends where the quote ends. A
+# block leaves a \001 line (see next_lines). A block that never closes (a
+# ```markdown file that holds a ```bash block) still gives its last "Next:"
+# line and what follows it.
 no_code() {
     awk -v next_re="$next_re" '
     {
@@ -142,16 +138,14 @@ no_code() {
         # Inside a block outside a quote, a > is code: no fence after it counts.
         s = code && !quoted && in_quote ? "" : line
         if (!code) sub(/^([-+*]|[0-9]+[.)])[[:space:]]+/, "", s)
-        c = substr(s, 1, 1)
-        if ((c == "`" || c == "~") && substr(s, 1, 3) == c c c) {
-            n = 0
-            while (substr(s, n + 1, 1) == c) n++
-            if (!code && !(c == "`" && index(substr(s, n + 1), "`"))) {
+        if (match(s, /^(```+|~~~+)/)) {
+            c = substr(s, 1, 1); n = RLENGTH; rest = substr(s, n + 1)
+            if (!code && !(c == "`" && index(rest, "`"))) {
                 code = 1; fc = c; fn = n; quoted = in_quote; tail = ""
                 print "\001"
                 next
             }
-            if (c == fc && n >= fn && substr(s, n + 1) ~ /^[[:space:]]*$/) { code = 0; next }
+            if (c == fc && n >= fn && rest ~ /^[[:space:]]*$/) { code = 0; next }
         }
         if (!code) { print line; next }
         if (line ~ next_re) tail = line "\n"
@@ -184,13 +178,13 @@ prose() {
     END { if (held != "") print held }'
 }
 
-# The lines of a text worth reading, cleaned: a list marker or **Next:** becomes
-# "Next:", and a line that is only a URL or markup is dropped.
+# The lines of a text worth reading, cleaned: list markers and bold are gone
+# (- **Next:** becomes "Next:"), and a line of only a URL or markup is dropped.
 speakable() { no_code | prose | clean | grep '[[:alnum:]]'; }
 
-# The first line of prose of text $1, or its first line when it has none. A bare
-# "Next:" (a heading) gets its action from next_lines, so a reply with
-# one "Next:" reads it once.
+# The first line of prose of text $1, or its first line when it has none. A
+# bare "Next:" (a heading) gets its action from next_lines, so a reply with one
+# "Next:" reads it once.
 first_line() {
     local l; l=$(printf '%s\n' "$1" | speakable | head -n1)
     [ -n "$l" ] || l=$(printf '%s\n' "$1" | grep -m1 -v '^[[:space:]]*$' | clean)
@@ -235,29 +229,21 @@ next_lines() {
     }'
 }
 
-# The last line to read of text $1, for mode $2 (see next_lines).
-last_line() { next_lines "$1" "$2" | tail -n1; }
+# The reply's first line and its last line (see last_line_state in state.sh),
+# and the text to guess its language from.
+first="" last="" line=""
+if [ -n "$msg" ]; then
+    lang_text="$msg"
+    first=$(first_line "$msg")
+    read -r last_mode _ <<< "$(last_line_state)"
+    [ "$last_mode" = off ] || last=$(next_lines "$msg" "$last_mode" | tail -n1)
+    # Unless the watcher already read the reply's first line.
+    [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] || line="$first"
+else
+    # Watch mode has no message: use what Claude wrote since the last run.
+    lang_text=$(printf '%s\n' "$earlier" | jq -Rr '@base64d')
+fi
 
-# The first line, plus a last line, unless it is the first line or the last
-# sentence of it (a reply that ends on the question its first line asked).
-# Which last line, by the speak_last_line option (see state.sh):
-#   always (default)  the "Next:" line, else the last line of prose
-#   next              the last "Next:" line (the ADHD plugin's next action)
-#   off               none
-first=$(first_line "$msg")
-read -r last_mode _ <<< "$(last_line_state)"
-last=""
-# Watch mode has no message.
-[ -z "$msg" ] || [ "$last_mode" = off ] || last=$(last_line "$msg" "$last_mode")
-
-# The text to guess the reply's language from. Watch mode has no message: there
-# it is what Claude wrote since the last run.
-lang_text="$msg"
-[ -n "$msg" ] || lang_text=$(printf '%s\n' "$earlier" | jq -Rr '@base64d')
-
-line="$first"
-# The watcher already read the reply's first line.
-[ -n "$msg" ] && [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] && line=""
 # Earlier lines of this turn go first, in the order Claude wrote them.
 if [ -n "$earlier" ]; then
     earlier=$(printf '%s\n' "$earlier" | while IFS= read -r block; do
@@ -266,13 +252,15 @@ if [ -n "$earlier" ]; then
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
 fi
+# Add the last line, unless it is the first line or the last sentence of it (a
+# reply that ends on the question its first line asked).
 [[ -z "$last" || "$first" == "$last" || "$first" == *[.!?:]" $last" ]] \
     || line+=$'\n'"$last"
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0
 
-# Guess Dutch or English from common words: Dutch wins
-# only when it has more hits than English; a tie prints the fallback ($1).
+# Guess Dutch or English from common words: Dutch wins only when it has more
+# hits than English; a tie prints the fallback ($1).
 guess_lang() {
     awk -v fallback="$1" '
     {
@@ -287,8 +275,7 @@ guess_lang() {
 
 # Each spoken line gets its own language, so an English line before a quoted
 # Dutch text is still read in English. A line that ties falls back to the
-# language of the whole reply.
-# Code blocks are left out of that guess.
+# language of the whole reply, guessed without its code blocks.
 reply_lang=$(printf '%s\n' "$lang_text" | no_code | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.

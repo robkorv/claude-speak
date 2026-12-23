@@ -121,27 +121,43 @@ fi
 # Muted for this session, by `CLAUDE_SPEAK_OFF=1`, or globally (see state.sh).
 [ "$(effective_state "$session" | cut -d' ' -f1)" = off ] && exit 0
 
-# A reply without its fenced code blocks. A block ends only at a fence of the
+# A "Next:" line, also as a heading, list item or in bold (an awk regex).
+next_re='^[[:space:]#*_]*(([-+]|[0-9]+[.)])[[:space:]]+)?[*_]*Next[*_]*:'
+
+# A reply without its fenced code blocks and quote markers (>). A block ends only at a fence of the
 # same character (` or ~), at least as long as the one that opened it, with
 # nothing after it, so a ~~~ or ``` line inside a block stays code. A ``` with
 # a backtick later on its line (```x``` is inline code) opens no block. A block
-# may open right after a list marker (1. ```bash). A block leaves a \001 line (see
-# last_line).
+# may open right after a list marker (1. ```bash) or in a quote (> ```bash), and
+# one in a quote also ends where the quote ends. A block leaves a \001 line (see
+# next_lines). A block that never closes (a ```markdown file that holds a ```bash
+# block) still gives its last "Next:" line and what follows it.
 no_code() {
-    awk '
+    awk -v next_re="$next_re" '
     {
-        s = $0
-        sub(/^[[:space:]]*/, "", s)
+        in_quote = /^[[:space:]]*>/
+        if (code && quoted && !in_quote) code = 0
+        line = $0
+        sub(/^[[:space:]>]*/, "", line)
+        # Inside a block outside a quote, a > is code: no fence after it counts.
+        s = code && !quoted && in_quote ? "" : line
         if (!code) sub(/^([-+*]|[0-9]+[.)])[[:space:]]+/, "", s)
         c = substr(s, 1, 1)
         if ((c == "`" || c == "~") && substr(s, 1, 3) == c c c) {
             n = 0
             while (substr(s, n + 1, 1) == c) n++
-            if (!code && !(c == "`" && index(substr(s, n + 1), "`"))) { code = 1; fc = c; fn = n; print "\001"; next }
+            if (!code && !(c == "`" && index(substr(s, n + 1), "`"))) {
+                code = 1; fc = c; fn = n; quoted = in_quote; tail = ""
+                print "\001"
+                next
+            }
             if (c == fc && n >= fn && substr(s, n + 1) ~ /^[[:space:]]*$/) { code = 0; next }
         }
-        if (!code) print
-    }'
+        if (!code) { print line; next }
+        if (line ~ next_re) tail = line "\n"
+        else if (tail != "") tail = tail line "\n"
+    }
+    END { if (code) printf "%s", tail }'
 }
 
 # The prose of a reply without its code blocks (no_code): drops tables (with
@@ -149,7 +165,7 @@ no_code() {
 # like ---) are dropped after clean, by their lack of letters. A table leaves a
 # \001 line too.
 prose() {
-    awk -v autolink="<$url_re" '
+    awk -v autolink="<$url_re" -v next_re="$next_re" '
     # A table separator row (|---|:--:| or --|--): drop it and the header above it.
     /\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
         if (held != "" && held !~ /\|/) print held
@@ -157,9 +173,10 @@ prose() {
         table = 1
         next
     }
-    table && /\|/ { next }
+    # A "Next:" line right below a table is no row, also with a | in it.
+    table && /\|/ && $0 !~ next_re { next }
     { table = 0 }
-    # Not an autolink (<https://...>): last_line marks that as a URL.
+    # Not an autolink (<https://...>): next_lines marks that as a URL.
     /^[[:space:]]*<[^>]*>[[:space:]]*$/ && $0 !~ autolink { next }
     # Held back one line, in case it is a table header. A row with a leading
     # pipe is dropped; the line before it is no header.
@@ -171,10 +188,13 @@ prose() {
 # "Next:", and a line that is only a URL or markup is dropped.
 speakable() { no_code | prose | clean | grep '[[:alnum:]]'; }
 
-# The first line of prose of text $1, or its first line when it has none.
+# The first line of prose of text $1, or its first line when it has none. A bare
+# "Next:" (a heading) gets its action from next_lines, so a reply with
+# one "Next:" reads it once.
 first_line() {
     local l; l=$(printf '%s\n' "$1" | speakable | head -n1)
     [ -n "$l" ] || l=$(printf '%s\n' "$1" | grep -m1 -v '^[[:space:]]*$' | clean)
+    [ "$l" = "Next:" ] && l=$(next_lines "$1" next | head -n1)
     printf '%s\n' "$l"
 }
 
@@ -186,36 +206,40 @@ first_line() {
 # a URL dropped after the path.
 path_re='^([^ ]+/[^ ]*|(~|\.{1,2}|/[^/ ]+)/([^ /.~]+( [[:upper:][:digit:]][^ /.~]*)*/)+[^/ ]+\.[[:alnum:]]+)( \x01)?$'
 
-# The last line to read of text $1, for mode $2 (always or next): the last
-# "Next:" line, else, for always, the last line of prose that is not a path.
+# The "Next:" lines of text $1, in order. When it has none, for mode $2 always
+# (not next): the last line of prose that is not a path.
 # A Next: with nothing after it (a "## Next:" heading) gets the line below it:
-# "Next: run the tests". When its action is not read out (a code block, table,
-# URL or path), it stays "Next:", a hint to look at the screen, rather than
-# taking an unrelated line further down.
+# "Next: run the tests". With no line below it, or one that is not read out (a
+# code block, table, URL or path), it stays "Next:", a hint to look at the
+# screen, rather than taking an unrelated line further down.
 # \001 marks what is not read: no_code and prose leave it, the seds add it. It
 # has no letters, so speakable drops it.
-last_line() {
+next_lines() {
     printf '%s\n' "$1" | no_code | prose \
         | sed -E "\#$url_re|www\.# s/\$/ \x01/" | clean | sed -E "s@$path_re@\x01@" \
         | awk -v mode="$2" '
+    function say(l) { print l; said = 1 }
     { hidden = gsub(/ ?\001/, ""); text = /[[:alnum:]]/ }
     text { last = $0 }
     /^Next:/ {
         bare = 0
-        if (/^Next:.*[[:alnum:]]/) found = $0
-        else if (hidden) found = "Next:"
+        if (/^Next:.*[[:alnum:]]/) say($0)
+        else if (hidden) say("Next:")
         else bare = 1
         next
     }
-    bare && (text || hidden) { found = text ? "Next: " $0 : "Next:"; bare = 0 }
+    bare && (text || hidden) { say(text ? "Next: " $0 : "Next:"); bare = 0 }
     END {
-        if (found == "" && mode == "always") found = last
-        if (found != "") print found
+        if (!said && bare) say("Next:")
+        if (!said && mode == "always" && last != "") print last
     }'
 }
 
-# The first line, plus a last line when the first line does not already hold it
-# (a reply that ends on the question its first line asked).
+# The last line to read of text $1, for mode $2 (see next_lines).
+last_line() { next_lines "$1" "$2" | tail -n1; }
+
+# The first line, plus a last line, unless it is the first line or the last
+# sentence of it (a reply that ends on the question its first line asked).
 # Which last line, by the speak_last_line option (see state.sh):
 #   always (default)  the "Next:" line, else the last line of prose
 #   next              the last "Next:" line (the ADHD plugin's next action)
@@ -225,6 +249,11 @@ read -r last_mode _ <<< "$(last_line_state)"
 last=""
 # Watch mode has no message.
 [ -z "$msg" ] || [ "$last_mode" = off ] || last=$(last_line "$msg" "$last_mode")
+
+# The text to guess the reply's language from. Watch mode has no message: there
+# it is what Claude wrote since the last run.
+lang_text="$msg"
+[ -n "$msg" ] || lang_text=$(printf '%s\n' "$earlier" | jq -Rr '@base64d')
 
 line="$first"
 # The watcher already read the reply's first line.
@@ -237,9 +266,8 @@ if [ -n "$earlier" ]; then
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
 fi
-if [[ "$first" != *"$last"* ]]; then
-    line=$(printf '%s\n%s' "$line" "$last")
-fi
+[[ -z "$last" || "$first" == "$last" || "$first" == *[.!?:]" $last" ]] \
+    || line+=$'\n'"$last"
 
 [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ] && exit 0
 
@@ -261,7 +289,7 @@ guess_lang() {
 # Dutch text is still read in English. A line that ties falls back to the
 # language of the whole reply.
 # Code blocks are left out of that guess.
-reply_lang=$(printf '%s\n' "$msg" | no_code | guess_lang en)
+reply_lang=$(printf '%s\n' "$lang_text" | no_code | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.
 segments=()

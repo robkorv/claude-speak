@@ -286,6 +286,17 @@ spoken() {
     run sed -n 's/^piper [^|]*| //p' "$LOG"
 }
 
+# watch_then_stop <message>: the watcher reads the reply first, then Stop runs.
+watch_then_stop() {
+    local t="$T/transcript.jsonl"
+    jq -nc '{type: "user", message: {content: "hi"}}' > "$t"
+    jq -nc --arg m "$1" '{type: "assistant", message: {content: [{type: "text", text: $m}]}}' >> "$t"
+    jq -nc --arg t "$t" '{hook_event_name: "Watch", session_id: "s1", transcript_path: $t}' | speak_reply
+    stop_event s1 "$1" | jq -c --arg t "$t" '.transcript_path = $t' | speak_reply
+    wait_quiet
+    run log_of piper
+}
+
 @test "a Next: line after a code block opened on a list line is read" {
     spoken $'Done.\n\n1. ```bash\n   npm test\n   ```\n\nNext: run it'
     [ "$output" = $'Done.\nNext: run it' ]
@@ -294,6 +305,21 @@ spoken() {
 @test "a Next: line with a pipe right above a table is read" {
     spoken $'Done.\n\nNext: run `cat x | jq`:\n| a | b |\n|---|---|\n| 1 | 2 |'
     [ "$output" = $'Done.\nNext: run cat x | jq:' ]
+}
+
+@test "a Next: line with a pipe right below a table is read" {
+    spoken $'Done.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n**Next:** run `a|b`'
+    [ "$output" = $'Done.\nNext: run a|b' ]
+}
+
+@test "a last Next: line that is the start of the first one is read" {
+    spoken $'Next: push the branch\n\nSome text.\n\nNext: push'
+    [ "$output" = $'Next: push the branch\nNext: push' ]
+}
+
+@test "a short last line that is inside a word of the first line is read" {
+    spoken $'Ran 15 tests, all pass.\n\nHow many failed?\n\n5'
+    [ "$output" = $'Ran 15 tests, all pass.\n5' ]
 }
 
 @test "a bare Next: heading reads the action below it" {
@@ -355,14 +381,7 @@ spoken() {
 }
 
 @test "a reply the watcher reads first also starts at its first line of prose" {
-    local msg=$'```bash\nnpm test\n```\n\nRun that.' t="$T/transcript.jsonl"
-    jq -nc '{type: "user", message: {content: "hi"}}' > "$t"
-    jq -nc --arg m "$msg" '{type: "assistant", message: {content: [{type: "text", text: $m}]}}' >> "$t"
-    jq -nc --arg t "$t" '{hook_event_name: "Watch", session_id: "s1", transcript_path: $t}' | speak_reply
-    stop_event s1 "$msg" | jq -c --arg t "$t" '.transcript_path = $t' | speak_reply
-    wait_quiet
-
-    run log_of piper
+    watch_then_stop $'```bash\nnpm test\n```\n\nRun that.'
     [ "$output" = "$PIPER_EN | Run that." ]
 }
 
@@ -387,4 +406,77 @@ spoken() {
 @test "speak_last_line always passes over a home path with a space" {
     spoken $'First.\n\nClosing.\n\n~/My Files/a.png'
     [ "$output" = $'First.\nClosing.' ]
+}
+
+@test "a code block or table in a quote is not read as the last line" {
+    spoken $'Done.\n\nThat is all.\n\n> ```bash\n> npm test\n> ```'
+    [ "$output" = $'Done.\nThat is all.' ]
+    : > "$LOG"
+    spoken $'Done.\n\nThat is all.\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |'
+    [ "$output" = $'Done.\nThat is all.' ]
+}
+
+@test "a bare Next: above a quoted code block does not take a later line" {
+    spoken $'Done.\n\nNext:\n\n> ```bash\n> npm test\n> ```\n\nBye.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a code block in a quote ends where the quote ends" {
+    spoken $'Done.\n\n> ```bash\n> npm test\n\nThat is all.'
+    [ "$output" = $'Done.\nThat is all.' ]
+}
+
+@test "a quoted fence inside a code block does not end it" {
+    spoken $'Done.\n\nThat is all.\n\n```markdown\n> ```\nText in the file.\n```'
+    [ "$output" = $'Done.\nThat is all.' ]
+}
+
+@test "a Next: line after a code block that never closes is read" {
+    local file=$'Here is the file.\n\n```markdown\n# Install\n```bash\nnpm i\n```\nThen restart.\n```\n\n'
+    spoken "${file}Next: commit it"
+    [ "$output" = $'Here is the file.\nNext: commit it' ]
+    : > "$LOG"
+    spoken "${file}## Next:"$'\n\n- commit it'
+    [ "$output" = $'Here is the file.\nNext: commit it' ]
+}
+
+@test "a reply that opens with a bare Next: heading reads it once" {
+    spoken $'## Next:\n\n- run the tests'
+    [ "$output" = "Next: run the tests" ]
+}
+
+@test "an opening bare Next: keeps its own action when a later Next: follows" {
+    spoken $'## Next:\n\n- run the tests\n\nLater on.\n\nNext: push'
+    [ "$output" = $'Next: run the tests\nNext: push' ]
+}
+
+@test "a bare Next: with nothing below it is read" {
+    local mode
+    for mode in always next off; do
+        : > "$LOG"
+        export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=$mode
+        spoken 'Next:'
+        [ "$output" = "Next:" ]
+    done
+    : > "$LOG"
+    export CLAUDE_PLUGIN_OPTION_SPEAK_LAST_LINE=next
+    spoken $'Done.\n\n## Next:'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a bare Next: heading the watcher reads first is read once" {
+    watch_then_stop $'## Next:\n\n- run the tests'
+    [ "$output" = "$PIPER_EN | Next: run the tests" ]
+}
+
+@test "the watcher reads a short Dutch first line in Dutch" {
+    watch_then_stop $'Klaar.\n\nDe tests zijn groen en het werkt.'
+    [ "${lines[0]}" = "$PIPER_NL | Klaar." ]
+    [ "${lines[1]}" = "$PIPER_NL | De tests zijn groen en het werkt." ]
+    [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "a lone HTML tag in a quote is not read as the last line" {
+    spoken $'Done.\n\nThat is all.\n\n> <details>'
+    [ "$output" = $'Done.\nThat is all.' ]
 }

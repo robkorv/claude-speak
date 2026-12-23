@@ -62,7 +62,7 @@ Two options pick the voices: `voice_en` (default `en_US-lessac-medium`) and `voi
 
 ## Lines while Claude works
 
-The `speak_progress` option (default on) reads the lines Claude writes while it works, in every session. Turn it off to hear only the reply's first line and its `Next:` line:
+The `speak_progress` option (default on) reads the lines Claude writes while it works, in every session. Turn it off to hear only the reply's first line and its [last line](#the-last-line):
 
 1. Set it, inside Claude Code with `/plugin configure speak-reply@speak-reply`, or from a terminal:
 
@@ -84,6 +84,8 @@ The `speak_last_line` option picks which last line of a reply is read after its 
 | `next` | only the last line starting with `Next:` | people using the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin |
 | `off` | nothing: only the first line | people who want less speech |
 
+The `next` value is based on how the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin works: it makes Claude end a reply with one concrete next action, like `Next: run the tests`. Without that plugin, replies rarely have such a line, so `next` then mostly reads only the first line.
+
 With `always`, code blocks, table rows and lines of only markup (like `---`), a URL or a file path are skipped, and a list item is read without its marker. Nothing extra is read when the last line is the same as the first line. A closing line like "Let me know if you want X" is read too: without the ADHD plugin that is often how a reply ends.
 
 1. Set it, inside Claude Code with `/plugin configure speak-reply@speak-reply`, or from a terminal:
@@ -93,6 +95,8 @@ With `always`, code blocks, table rows and lines of only markup (like `---`), a 
    ```
 
 2. Restart `claude`, or run `/reload-plugins`.
+
+For one session only, use `/speak-reply:speak last always`, `last next` or `last off` (see [Control it](#control-it)). That setting wins over the option, and works from the next reply on, without a restart.
 
 ## Volume
 
@@ -111,6 +115,9 @@ Inside Claude Code:
 | `/speak-reply:speak global on` | unmute all sessions |
 | `/speak-reply:speak progress off` | stop reading the lines Claude writes while it works, in **this session** |
 | `/speak-reply:speak progress on` | read them again in **this session**, even when the `speak_progress` option is off |
+| `/speak-reply:speak last always` | read the `Next:` line of a reply, else its last line, in **this session** |
+| `/speak-reply:speak last next` | read only a `Next:` line, as the [i-have-adhd](https://github.com/ayghri/i-have-adhd) plugin writes, in **this session** |
+| `/speak-reply:speak last off` | read no last line, in **this session** |
 | `/speak-reply:speak volume 40` | read at 40% volume, in **all sessions** (0 to 100, default 100); survives restarts. Without a number it shows the volume |
 | `/speak-reply:speak status` | show this session's and the global setting, whether lines while Claude works are read, which last line is read, and the volume |
 

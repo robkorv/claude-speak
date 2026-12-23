@@ -8,6 +8,11 @@
 #   claude-speak progress off | progress on
 #                             stop or start reading the lines Claude writes
 #                             while it works, in this session (needs SPEAK_SESSION)
+#   claude-speak last always | last next | last off
+#                             pick which last line of a reply is read, in this
+#                             session (needs SPEAK_SESSION); next reads only a
+#                             "Next:" line, as the i-have-adhd plugin writes
+#                             (https://github.com/ayghri/i-have-adhd)
 #   claude-speak volume [0-100]
 #                             set the speech volume in percent, for all sessions
 #                             (survives restarts); without a number, show it
@@ -52,14 +57,15 @@ need_session() {
     exit 2
 }
 
-# Save a session setting: $1 is on or off, $2 as in session_state (state.sh).
+# Save a session setting: $1 is the value, $2 the setting, as in session_state
+# (state.sh).
 set_session() {
     need_session
     mkdir -p "$sessiondir" && echo "$1" > "$sessiondir/$session${2:-}"
 }
 
-# Why a setting has its value, from the source effective_state or
-# progress_state prints.
+# Why a setting has its value, from the source effective_state, progress_state
+# or last_line_state prints.
 reason() {
     case "$1" in
         session) echo "set in this session" ;;
@@ -81,8 +87,8 @@ status() {
         read -r state source <<< "$(progress_state "$session")"
         echo "lines while Claude works, this session: $state ($(reason "$source"))"
     fi
-    read -r state source <<< "$(last_line_state)"
-    echo "last line read: $state ($(reason "$source"))"
+    read -r state source <<< "$(last_line_state "$session")"
+    echo "last line read${session:+, this session}: $state ($(reason "$source"))"
     volume_get; echo "volume: $volume%"
 }
 
@@ -143,6 +149,12 @@ case "${1:-stop}" in
                 set_session "$2" .progress; status ;;
             *) echo "usage: claude-speak progress on|off" >&2; exit 2 ;;
         esac ;;
+    last)
+        case "$2" in
+            always | next | off)
+                set_session "$2" .last; status ;;
+            *) echo "usage: claude-speak last always|next|off" >&2; exit 2 ;;
+        esac ;;
     volume)
         if [ -z "$2" ]; then
             volume_get; echo "volume: $volume%"
@@ -152,6 +164,6 @@ case "${1:-stop}" in
             echo "usage: claude-speak volume <0-100>" >&2; exit 2
         fi ;;
     status) status ;;
-    *)  echo "usage: claude-speak [stop|on|off|global on|global off|progress on|progress off|volume <0-100>|status]" >&2; exit 2 ;;
+    *)  echo "usage: claude-speak [stop|on|off|global on|global off|progress on|progress off|last always|last next|last off|volume <0-100>|status]" >&2; exit 2 ;;
 esac
 exit 0

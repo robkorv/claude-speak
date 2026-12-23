@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop hook: speak the first non-empty line of Claude's last reply, and its
+# Stop hook: speak the first line of prose of Claude's last reply, and its
 # last "Next:" line (or last line, see speak_last_line), with Piper.
 # Watch mode (run by watch-turn.sh while Claude works): speak the first line
 # of each text Claude wrote since the last run ("Writing the spec files now."),
@@ -13,19 +13,21 @@ piper="$HOME/.local/bin/piper"
 voice_en=$(voice_path en)
 voice_nl=$(voice_path nl)
 
+# The URLs clean drops (it also drops www. ones).
+url_re='(https?|ftp|file)://'
+
 # Make one line speakable: drop a list marker, URLs (a markdown link keeps its
-# text) and markdown symbols, squeeze spaces. A line of only a path
-# (/a/b, ~/a, ./a) becomes empty.
+# text) and markdown symbols, squeeze spaces.
 clean() {
     sed -E \
         -e 's/^[[:space:]>]*([-+*]|[0-9]+[.)])[[:space:]]+//' \
         -e 's/\[([^]]*)\]\([^)]*\)/\1/g' \
-        -e 's#<(https?|ftp|file)://[^>]*>##g' \
-        -e 's#(https?|ftp|file)://[^[:space:])]*##g' \
+        -e "s#<${url_re}[^>]*>##g" \
+        -e "s#${url_re}[^[:space:])]*##g" \
         -e 's#www\.[^[:space:])]*##g' \
         -e 's/\(\s*\)//g' \
         | tr -d '*`#>_' \
-        | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//; s#^(~|\.{1,2})?/[^ ]*$##'
+        | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//'
 }
 
 input=$(cat)
@@ -52,8 +54,8 @@ fi
 lock_piddir
 
 # Text Claude wrote earlier in this turn, before a tool call ("Writing the spec
-# files now."), is not in last_assistant_message. Take the first line of each
-# such text block from the transcript: everything after the line the previous
+# files now."), is not in last_assistant_message. Take each such text block
+# (in base64, one per line) from the transcript: everything after the line the previous
 # hook of this session got to (<session>.pos), or, the first time, after the
 # last prompt the user typed. The watcher normally speaks these already, so
 # Stop finds only what it missed. Skip the final message itself, and the
@@ -87,7 +89,7 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
             select(.type == "assistant" and .isSidechain != true)
             | .message.content[]? | select(.type == "text") | .text
             | select(trim != ($msg | trim) and trim != ($prev | trim))
-            | [splits("\n") | select(test("\\S"))][0] // empty' 2>/dev/null)
+            | select(test("\\S")) | @base64' 2>/dev/null)
     if [ "$pre" = 1 ]; then
         block=$(tail -n +"$((pos + 1))" "$transcript" | head -n "$((total - pos))" \
             | jq -rs --arg prev "$prev" '
@@ -105,6 +107,8 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
 fi
 # Lines while Claude works are off (see progress_state in state.sh): only the reply itself.
 [ "$pre" = 1 ] || progress_on "$session" || earlier=""
+# Watch mode, and Claude wrote nothing new: done.
+[ "$pre" = 1 ] && [ -z "$earlier" ] && exit 0
 
 # The prompt was a /speak command (flagged by the UserPromptSubmit hook): stay quiet.
 skipfile="$piddir/${session:-unknown}.skip"
@@ -120,17 +124,20 @@ fi
 # A reply without its fenced code blocks. A block ends only at a fence of the
 # same character (` or ~), at least as long as the one that opened it, with
 # nothing after it, so a ~~~ or ``` line inside a block stays code. A ``` with
-# a backtick later on its line (```x``` is inline code) opens no block.
+# a backtick later on its line (```x``` is inline code) opens no block. A block
+# may open right after a list marker (1. ```bash). A block leaves a \001 line (see
+# last_line).
 no_code() {
     awk '
     {
         s = $0
         sub(/^[[:space:]]*/, "", s)
+        if (!code) sub(/^([-+*]|[0-9]+[.)])[[:space:]]+/, "", s)
         c = substr(s, 1, 1)
         if ((c == "`" || c == "~") && substr(s, 1, 3) == c c c) {
             n = 0
             while (substr(s, n + 1, 1) == c) n++
-            if (!code && !(c == "`" && index(substr(s, n + 1), "`"))) { code = 1; fc = c; fn = n; next }
+            if (!code && !(c == "`" && index(substr(s, n + 1), "`"))) { code = 1; fc = c; fn = n; print "\001"; next }
             if (c == fc && n >= fn && substr(s, n + 1) ~ /^[[:space:]]*$/) { code = 0; next }
         }
         if (!code) print
@@ -139,48 +146,93 @@ no_code() {
 
 # The prose of a reply without its code blocks (no_code): drops tables (with
 # or without leading pipes) and lone HTML tags. Lines of only markup (a rule
-# like ---) are dropped after clean, by their lack of letters.
+# like ---) are dropped after clean, by their lack of letters. A table leaves a
+# \001 line too.
 prose() {
-    awk '
+    awk -v autolink="<$url_re" '
     # A table separator row (|---|:--:| or --|--): drop it and the header above it.
     /\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
-        if (held ~ /\|/) held = ""
+        if (held != "" && held !~ /\|/) print held
+        held = "\001"
         table = 1
         next
     }
     table && /\|/ { next }
     { table = 0 }
-    /^[[:space:]]*\|/ || /^[[:space:]]*<[^>]*>[[:space:]]*$/ { next }
-    # Held back one line, in case it is a table header.
-    { if (held != "") print held; held = $0 }
+    # Not an autolink (<https://...>): last_line marks that as a URL.
+    /^[[:space:]]*<[^>]*>[[:space:]]*$/ && $0 !~ autolink { next }
+    # Held back one line, in case it is a table header. A row with a leading
+    # pipe is dropped; the line before it is no header.
+    { if (held != "") print held; held = /^[[:space:]]*\|/ ? "" : $0 }
     END { if (held != "") print held }'
 }
 
-# The first non-empty line, plus a last line when the first line does not
-# already hold it (a reply that ends on the question its first line asked).
+# The lines of a text worth reading, cleaned: a list marker or **Next:** becomes
+# "Next:", and a line that is only a URL or markup is dropped.
+speakable() { no_code | prose | clean | grep '[[:alnum:]]'; }
+
+# The first line of prose of text $1, or its first line when it has none.
+first_line() {
+    local l; l=$(printf '%s\n' "$1" | speakable | head -n1)
+    [ -n "$l" ] || l=$(printf '%s\n' "$1" | grep -m1 -v '^[[:space:]]*$' | clean)
+    printf '%s\n' "$l"
+}
+
+# A line that is only a file path: one word with a / in it (a/b, ~/a, /a/b, but
+# not a slash command like /compact), or a path with spaces in its folders
+# (/a/My Files/b.png). There, a word after a space starts with a capital or
+# digit (not: /etc/hosts is fine, see a/b.sh), and a path from / has a folder
+# before the first space (not: /code-review Tests/a.sh). A \001 may follow, from
+# a URL dropped after the path.
+path_re='^([^ ]+/[^ ]*|(~|\.{1,2}|/[^/ ]+)/([^ /.~]+( [[:upper:][:digit:]][^ /.~]*)*/)+[^/ ]+\.[[:alnum:]]+)( \x01)?$'
+
+# The last line to read of text $1, for mode $2 (always or next): the last
+# "Next:" line, else, for always, the last line of prose that is not a path.
+# A Next: with nothing after it (a "## Next:" heading) gets the line below it:
+# "Next: run the tests". When its action is not read out (a code block, table,
+# URL or path), it stays "Next:", a hint to look at the screen, rather than
+# taking an unrelated line further down.
+# \001 marks what is not read: no_code and prose leave it, the seds add it. It
+# has no letters, so speakable drops it.
+last_line() {
+    printf '%s\n' "$1" | no_code | prose \
+        | sed -E "\#$url_re|www\.# s/\$/ \x01/" | clean | sed -E "s@$path_re@\x01@" \
+        | awk -v mode="$2" '
+    { hidden = gsub(/ ?\001/, ""); text = /[[:alnum:]]/ }
+    text { last = $0 }
+    /^Next:/ {
+        bare = 0
+        if (/^Next:.*[[:alnum:]]/) found = $0
+        else if (hidden) found = "Next:"
+        else bare = 1
+        next
+    }
+    bare && (text || hidden) { found = text ? "Next: " $0 : "Next:"; bare = 0 }
+    END {
+        if (found == "" && mode == "always") found = last
+        if (found != "") print found
+    }'
+}
+
+# The first line, plus a last line when the first line does not already hold it
+# (a reply that ends on the question its first line asked).
 # Which last line, by the speak_last_line option (see state.sh):
 #   always (default)  the "Next:" line, else the last line of prose
 #   next              the last "Next:" line (the ADHD plugin's next action)
 #   off               none
-first=$(printf '%s\n' "$msg" | grep -m1 -v '^[[:space:]]*$' | clean)
-body=$(printf '%s\n' "$msg" | no_code)
+first=$(first_line "$msg")
 read -r last_mode _ <<< "$(last_line_state)"
 last=""
-if [ "$last_mode" != off ]; then
-    # Cleaned before picking: a list marker or **Next:** becomes "Next:", and a
-    # line that is only a URL, a path or markup is passed over.
-    lines=$(printf '%s\n' "$body" | prose | clean | grep '[[:alnum:]]')
-    last=$(printf '%s\n' "$lines" | grep '^Next:' | tail -n1)
-    [ -z "$last" ] && [ "$last_mode" = always ] && last=${lines##*$'\n'}
-fi
+# Watch mode has no message.
+[ -z "$msg" ] || [ "$last_mode" = off ] || last=$(last_line "$msg" "$last_mode")
 
 line="$first"
 # The watcher already read the reply's first line.
 [ -n "$msg" ] && [ "$(trim_ws "$spoken")" = "$(trim_ws "$msg")" ] && line=""
 # Earlier lines of this turn go first, in the order Claude wrote them.
 if [ -n "$earlier" ]; then
-    earlier=$(printf '%s\n' "$earlier" | while IFS= read -r l; do
-        printf '%s\n' "$l" | clean
+    earlier=$(printf '%s\n' "$earlier" | while IFS= read -r block; do
+        first_line "$(printf '%s' "$block" | base64 -d)"
     done)
     [ -n "$line" ] && earlier=$(printf '%s\n%s' "$earlier" "$line")
     line="$earlier"
@@ -209,7 +261,7 @@ guess_lang() {
 # Dutch text is still read in English. A line that ties falls back to the
 # language of the whole reply.
 # Code blocks are left out of that guess.
-reply_lang=$(printf '%s\n' "$body" | guess_lang en)
+reply_lang=$(printf '%s\n' "$msg" | no_code | guess_lang en)
 
 # Arguments for the player: voice, sample rate, language, text, per line.
 segments=()

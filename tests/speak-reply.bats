@@ -278,3 +278,113 @@ update: id:0 key:'clock.quantum' value:'512' type:''"
     [ "${lines[1]}" = "$PIPER_EN | Closing words." ]
     [ "${#lines[@]}" -eq 2 ]
 }
+
+# spoken <message>: put what is read for a reply in $output, one line each.
+spoken() {
+    stop_event s1 "$1" | speak_reply
+    wait_quiet
+    run sed -n 's/^piper [^|]*| //p' "$LOG"
+}
+
+@test "a Next: line after a code block opened on a list line is read" {
+    spoken $'Done.\n\n1. ```bash\n   npm test\n   ```\n\nNext: run it'
+    [ "$output" = $'Done.\nNext: run it' ]
+}
+
+@test "a Next: line with a pipe right above a table is read" {
+    spoken $'Done.\n\nNext: run `cat x | jq`:\n| a | b |\n|---|---|\n| 1 | 2 |'
+    [ "$output" = $'Done.\nNext: run cat x | jq:' ]
+}
+
+@test "a bare Next: heading reads the action below it" {
+    spoken $'Done.\n\n## Next:\n\n- run the tests\n- push'
+    [ "$output" = $'Done.\nNext: run the tests' ]
+}
+
+@test "a bare Next: above a code block does not take a later line" {
+    spoken $'Done.\n\nNext:\n```bash\nnpm test\n```\n\nLet me know if it fails.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a Next: line with only a URL does not take a later line" {
+    spoken $'Done.\n\nNext: https://github.com/a/b/pull/1\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a bare Next: above a table or a path does not take a later line" {
+    spoken $'Done.\n\nNext:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+    : > "$LOG"
+    spoken $'Done.\n\nNext:\n\nscripts/state.sh\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "a slash command as the last line is read" {
+    spoken $'Run this:\n\n/reload-plugins'
+    [ "$output" = $'Run this:\n/reload-plugins' ]
+}
+
+@test "a slash command as the first line is read" {
+    spoken $'/compact\n\nThat frees up context.'
+    [ "${lines[0]}" = "/compact" ]
+}
+
+@test "speak_last_line always passes over a relative path" {
+    spoken $'First.\n\nClosing.\n\nscripts/state.sh'
+    [ "$output" = $'First.\nClosing.' ]
+}
+
+@test "speak_last_line always passes over a path with a space" {
+    spoken $'First.\n\nClosing.\n\n/home/u/My Files/a.png'
+    [ "$output" = $'First.\nClosing.' ]
+}
+
+@test "a reply that starts with a code block reads its first line of prose" {
+    spoken $'```bash\nnpm test\n```\n\nRun that.'
+    [ "$output" = "Run that." ]
+}
+
+@test "a reply that starts with a table reads its first line of prose" {
+    spoken $'| a | b |\n|---|---|\n| 1 | 2 |\n\nThat is all.'
+    [ "$output" = "That is all." ]
+}
+
+@test "a sentence that starts with a path is read" {
+    spoken $'First.\n\n/home/u/a.sh now calls scripts/b.sh'
+    [ "$output" = $'First.\n/home/u/a.sh now calls scripts/b.sh' ]
+}
+
+@test "a reply the watcher reads first also starts at its first line of prose" {
+    local msg=$'```bash\nnpm test\n```\n\nRun that.' t="$T/transcript.jsonl"
+    jq -nc '{type: "user", message: {content: "hi"}}' > "$t"
+    jq -nc --arg m "$msg" '{type: "assistant", message: {content: [{type: "text", text: $m}]}}' >> "$t"
+    jq -nc --arg t "$t" '{hook_event_name: "Watch", session_id: "s1", transcript_path: $t}' | speak_reply
+    stop_event s1 "$msg" | jq -c --arg t "$t" '.transcript_path = $t' | speak_reply
+    wait_quiet
+
+    run log_of piper
+    [ "$output" = "$PIPER_EN | Run that." ]
+}
+
+@test "a slash command with a file argument is read" {
+    spoken $'Done.\n\nClosing.\n\n/code-review scripts/state.sh'
+    [ "$output" = $'Done.\n/code-review scripts/state.sh' ]
+    : > "$LOG"
+    spoken $'Done.\n\nNext:\n\n/code-review scripts/state.sh'
+    [ "$output" = $'Done.\nNext: /code-review scripts/state.sh' ]
+}
+
+@test "a sentence that starts with a path and ends in a file is read" {
+    spoken $'Done.\n\nClosing.\n\n/etc/hosts is unchanged, I edited scripts/b.sh'
+    [ "$output" = $'Done.\n/etc/hosts is unchanged, I edited scripts/b.sh' ]
+}
+
+@test "a bare Next: above an autolink does not take a later line" {
+    spoken $'Done.\n\nNext:\n\n<https://github.com/a/b/pull/1>\n\nLet me know.'
+    [ "$output" = $'Done.\nNext:' ]
+}
+
+@test "speak_last_line always passes over a home path with a space" {
+    spoken $'First.\n\nClosing.\n\n~/My Files/a.png'
+    [ "$output" = $'First.\nClosing.' ]
+}

@@ -72,21 +72,18 @@ load test_helper
     [ "${lines[2]}" = "last line read, this session: next (set in this session)" ]
 }
 
-@test "last needs a session" {
-    run claude_speak last off
-    [ "$status" -eq 2 ]
-    [[ $output == "no session id here"* ]]
-}
-
 @test "status without a session shows the last line setting" {
     run claude_speak status
     [ "${lines[1]}" = "last line read: always (default)" ]
 }
 
-@test "on and off need a session" {
-    run claude_speak off
-    [ "$status" -eq 2 ]
-    [[ $output == "no session id here"* ]]
+@test "session settings need a session" {
+    local args
+    for args in on off "progress off" "last off"; do
+        run claude_speak $args
+        [ "$status" -eq 2 ]
+        [[ $output == "no session id here"* ]]
+    done
 }
 
 @test "volume takes 0 to 100 and refuses anything else" {
